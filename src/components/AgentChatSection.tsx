@@ -1,106 +1,105 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, ShieldCheck, ExternalLink } from 'lucide-react';
 
-declare global {
-  interface Window {
-    __agentgateRuntimeBooted?: boolean;
-    __nsweb?: { engine?: { mockLLM?: boolean; publisherFundedLLM?: boolean; byokKey?: string } };
-  }
-}
-
 const GREETING =
   'I am the AgentGate Trust Auditor. Paste any Open Agentic Website URL to audit its manifest, check delegation policy verdicts, or verify your locally signed audit receipts — every answer comes from read-only browser tools.';
 
+let bootPromise: Promise<{
+  needsKey: boolean;
+  error?: boolean;
+}> | null = null;
+
+function stampCheckMarks(root: HTMLElement) {
+  const keyInput = root.querySelector<HTMLInputElement>('#ns-key');
+  const keySave = root.querySelector<HTMLButtonElement>('#ns-apply');
+  const msgInput = root.querySelector<HTMLElement>('#ns-input');
+  const sendBtn = root.querySelector<HTMLButtonElement>('#ns-send');
+
+  if (keyInput) keyInput.setAttribute('data-agent-check', 'key');
+  if (keySave) keySave.setAttribute('data-agent-check', 'key-save');
+  if (msgInput) msgInput.setAttribute('data-agent-check', 'input');
+  if (sendBtn) sendBtn.setAttribute('data-agent-check', 'send');
+}
+
 export function AgentChatSection() {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [statusText, setStatusText] = useState(
-    'Connecting the AgentGate Auditor runtime…'
-  );
+  const [statusText, setStatusText] = useState('Connecting the AgentGate Auditor runtime…');
   const [bootError, setBootError] = useState(false);
 
   useEffect(() => {
     const el = mountRef.current;
-    if (!el || el.dataset.agentgateMounted === 'true') return;
-    el.dataset.agentgateMounted = 'true';
+    if (!el) return;
 
-    let cancelled = false;
+    let active = true;
 
-    const startRuntime = async () => {
-      try {
-        const siteBase = new URL('./', window.location.href).href;
-        const runtimeEntry = new URL('runtime/index.js', siteBase).href;
-        const workerUrl = new URL('runtime/sandbox-worker.js', siteBase).href;
+    if (!bootPromise) {
+      bootPromise = (async () => {
+        try {
+          const siteBase = new URL('./', window.location.href).href;
+          const runtimeEntry = new URL('runtime/index.js', siteBase).href;
+          const workerUrl = new URL('runtime/sandbox-worker.js', siteBase).href;
 
-        const mod = (await import(/* @vite-ignore */ runtimeEntry)) as {
-          boot: (
-            selector: string | HTMLElement,
-            opts: { originUrl: string; sandboxWorkerUrl: string }
-          ) => Promise<{
-            engine: {
-              mockLLM?: boolean;
-              publisherFundedLLM?: boolean;
-              byokKey?: string;
-            };
-          }>;
-        };
+          const mod = (await import(/* @vite-ignore */ runtimeEntry)) as {
+            boot: (
+              selector: string | HTMLElement,
+              opts: { originUrl: string; sandboxWorkerUrl: string }
+            ) => Promise<{
+              engine: {
+                mockLLM?: boolean;
+                publisherFundedLLM?: boolean;
+                byokKey?: string;
+              };
+            }>;
+          };
 
-        if (cancelled) return;
+          const booted = await mod.boot('#agent-app', {
+            originUrl: siteBase,
+            sandboxWorkerUrl: workerUrl,
+          });
 
-        const booted = await mod.boot('#agent-app', {
-          originUrl: siteBase,
-          sandboxWorkerUrl: workerUrl,
-        });
+          const host = document.getElementById('agent-app');
+          if (host) {
+            stampCheckMarks(host);
+          }
 
-        if (cancelled) return;
+          const needsKey =
+            !booted.engine.mockLLM &&
+            !booted.engine.publisherFundedLLM &&
+            (!booted.engine.byokKey || booted.engine.byokKey === 'demo');
 
-        // Stamp explicit data-agent-check marks on the mounted runtime controls
-        // so automated Stage 1 conformance checks and assistive tools find them immediately.
-        const stampCheckMarks = () => {
-          const keyInput = el.querySelector<HTMLInputElement>('#ns-key');
-          const keySave = el.querySelector<HTMLButtonElement>('#ns-apply');
-          const msgInput = el.querySelector<HTMLElement>('#ns-input');
-          const sendBtn = el.querySelector<HTMLButtonElement>('#ns-send');
+          if (!needsKey && host) {
+            const firstMsg = host.querySelector('#ns-msgs .ns-msg.bot');
+            if (firstMsg) {
+              firstMsg.textContent = GREETING;
+            }
+          }
 
-          if (keyInput) keyInput.setAttribute('data-agent-check', 'key');
-          if (keySave) keySave.setAttribute('data-agent-check', 'key-save');
-          if (msgInput) msgInput.setAttribute('data-agent-check', 'input');
-          if (sendBtn) sendBtn.setAttribute('data-agent-check', 'send');
-        };
+          return { needsKey };
+        } catch (err) {
+          console.error('AgentGate runtime boot failed:', err);
+          return { needsKey: false, error: true };
+        }
+      })();
+    }
 
-        stampCheckMarks();
-
-        const needsKey =
-          !booted.engine.mockLLM &&
-          !booted.engine.publisherFundedLLM &&
-          (!booted.engine.byokKey || booted.engine.byokKey === 'demo');
-
+    void bootPromise.then((res) => {
+      if (!active) return;
+      if (res.error) {
+        setBootError(true);
         setStatusText(
-          needsKey
+          'The live agent chat could not load. You can still use the zero-key workbench above.'
+        );
+      } else {
+        setStatusText(
+          res.needsKey
             ? 'Ready — add your Otari, OpenAI, Gemini, or OpenRouter API key in AI model settings below to run live model turns.'
             : 'Connected to agentgate_auditor with grounded website_* verification tools.'
         );
-
-        if (!needsKey) {
-          const firstMsg = el.querySelector('#ns-msgs .ns-msg.bot');
-          if (firstMsg) {
-            firstMsg.textContent = GREETING;
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setBootError(true);
-          setStatusText(
-            'The live agent chat could not load. You can still use the zero-key workbench above.'
-          );
-          console.error('AgentGate runtime boot failed:', err);
-        }
       }
-    };
-
-    void startRuntime();
+    });
 
     return () => {
-      cancelled = true;
+      active = false;
     };
   }, []);
 

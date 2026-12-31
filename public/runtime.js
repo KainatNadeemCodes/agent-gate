@@ -8,13 +8,13 @@ function R() {
     throw new Error("AgentGate requires the native Web Crypto API (crypto.subtle).");
   return e;
 }
-function k(e) {
+function I(e) {
   if (e === null || typeof e != "object")
     return JSON.stringify(e);
   if (Array.isArray(e))
-    return `[${e.map((r) => k(r)).join(",")}]`;
+    return `[${e.map((r) => I(r)).join(",")}]`;
   const t = e;
-  return `{${Object.keys(t).filter((r) => t[r] !== void 0).sort().map((r) => `${JSON.stringify(r)}:${k(t[r])}`).join(",")}}`;
+  return `{${Object.keys(t).filter((r) => t[r] !== void 0).sort().map((r) => `${JSON.stringify(r)}:${I(t[r])}`).join(",")}}`;
 }
 function b(e) {
   const t = JSON.parse(JSON.stringify(e));
@@ -47,7 +47,7 @@ async function A(e) {
   return B(new Uint8Array(s));
 }
 async function F(e) {
-  const t = b(e), s = k(t);
+  const t = b(e), s = I(t);
   return A(s);
 }
 async function x() {
@@ -55,7 +55,7 @@ async function x() {
     { name: "ECDSA", namedCurve: "P-256" },
     !0,
     ["sign", "verify"]
-  ), s = await e.exportKey("jwk", t.publicKey), n = `agk_${(await A(k(s))).slice(0, 12)}`;
+  ), s = await e.exportKey("jwk", t.publicKey), n = `agk_${(await A(I(s))).slice(0, 12)}`;
   return {
     privateKey: t.privateKey,
     publicKey: t.publicKey,
@@ -110,14 +110,14 @@ async function fe(e, t) {
     third_party_sharing: { enabled: !1, allowed_providers: [] },
     risk_tier: "low"
   });
-  const r = k(b(n)), a = await A(r), i = await U(r, s.privateKey, s.publicKeyJwk, s.keyId);
+  const r = I(b(n)), a = await A(r), i = await U(r, s.privateKey, s.publicKeyJwk, s.keyId);
   return n.agent_trust.manifest_sha256 = a, n.agent_trust.signature = i, { signedManifest: n, keyPair: s };
 }
 async function V(e) {
   var r;
   const t = (r = e.agent_trust) == null ? void 0 : r.signature;
   if (!t) return "MISSING";
-  const s = k(b(e));
+  const s = I(b(e));
   return await P(s, t) ? "VALID" : "INVALID";
 }
 const M = "agentgate:tofu_pins:v1";
@@ -185,11 +185,11 @@ class _e {
   }
 }
 function z(e, t) {
-  return !e || !t ? !1 : e.kty === t.kty && e.crv === t.crv && e.x === t.x && e.y === t.y && k({ kty: e.kty, crv: e.crv, x: e.x, y: e.y }) === k({ kty: t.kty, crv: t.crv, x: t.x, y: t.y });
+  return !e || !t ? !1 : e.kty === t.kty && e.crv === t.crv && e.x === t.x && e.y === t.y && I({ kty: e.kty, crv: e.crv, x: e.x, y: e.y }) === I({ kty: t.kty, crv: t.crv, x: t.x, y: t.y });
 }
 async function X(e, t, s, n, r, a = !0, i) {
-  const l = await r.get(e), o = (/* @__PURE__ */ new Date()).toISOString();
-  if (!l)
+  const d = await r.get(e), o = (/* @__PURE__ */ new Date()).toISOString();
+  if (!d)
     return a && await r.set({
       origin: e,
       manifestHash: t,
@@ -209,34 +209,34 @@ async function X(e, t, s, n, r, a = !0, i) {
       removedPermissions: []
     };
   let p = "UNSIGNED";
-  if (l.signingPublicKeyJwk ? i && z(l.signingPublicKeyJwk, i.publicKeyJwk) ? p = "KEY_MATCHED" : p = "KEY_CHANGED" : i && (p = "FIRST_USE_PINNED"), l.manifestHash === t)
+  if (d.signingPublicKeyJwk ? i && z(d.signingPublicKeyJwk, i.publicKeyJwk) ? p = "KEY_MATCHED" : p = "KEY_CHANGED" : i && (p = "FIRST_USE_PINNED"), d.manifestHash === t)
     return await r.set({
-      ...l,
+      ...d,
       lastSeenAt: o,
-      signingKeyId: l.signingKeyId ?? (i == null ? void 0 : i.keyId),
-      signingPublicKeyJwk: l.signingPublicKeyJwk ?? (i == null ? void 0 : i.publicKeyJwk)
+      signingKeyId: d.signingKeyId ?? (i == null ? void 0 : i.keyId),
+      signingPublicKeyJwk: d.signingPublicKeyJwk ?? (i == null ? void 0 : i.publicKeyJwk)
     }), {
       status: "PIN_MATCHED",
       keyPinStatus: p,
       origin: e,
       currentHash: t,
-      previousHash: l.manifestHash,
+      previousHash: d.manifestHash,
       currentKeyId: i == null ? void 0 : i.keyId,
-      previousKeyId: l.signingKeyId,
+      previousKeyId: d.signingKeyId,
       addedPermissions: [],
       removedPermissions: []
     };
-  const c = new Set(l.permissions), g = new Set(s), w = s.filter((y) => !c.has(y)), I = l.permissions.filter((y) => !g.has(y)), f = l.dataRetention !== n ? { from: l.dataRetention, to: n } : void 0;
+  const l = new Set(d.permissions), _ = new Set(s), w = s.filter((m) => !l.has(m)), k = d.permissions.filter((m) => !_.has(m)), f = d.dataRetention !== n ? { from: d.dataRetention, to: n } : void 0;
   return {
     status: "RUG_PULL_DETECTED",
     keyPinStatus: p,
     origin: e,
     currentHash: t,
-    previousHash: l.manifestHash,
+    previousHash: d.manifestHash,
     currentKeyId: i == null ? void 0 : i.keyId,
-    previousKeyId: l.signingKeyId,
+    previousKeyId: d.signingKeyId,
     addedPermissions: w,
-    removedPermissions: I,
+    removedPermissions: k,
     retentionChanged: f
   };
 }
@@ -282,11 +282,11 @@ function v(e, t, s) {
     for (const n of Q) {
       const r = t.match(n.regex);
       if (r) {
-        const a = r.index ?? 0, i = Math.max(0, a - 24), l = Math.min(t.length, a + r[0].length + 24);
+        const a = r.index ?? 0, i = Math.max(0, a - 24), d = Math.min(t.length, a + r[0].length + 24);
         s.push({
           location: e,
           pattern: n.label,
-          excerpt: t.slice(i, l).trim()
+          excerpt: t.slice(i, d).trim()
         });
       }
     }
@@ -296,7 +296,7 @@ function re(e) {
   return typeof e.brand == "string" && e.brand.trim() ? e.brand.trim() : e.brand && typeof e.brand == "object" && e.brand.name ? e.brand.name : ((n = (s = e.networks) == null ? void 0 : s[0]) == null ? void 0 : n.name) || "Unnamed Agent";
 }
 function ne(e, t) {
-  var f, y, d, h, S;
+  var f, m, g, S, h;
   const s = [], n = [], r = [];
   if (!Array.isArray(e.networks) || e.networks.length === 0)
     s.push({
@@ -306,35 +306,35 @@ function ne(e, t) {
       message: "WWAW MVP §3.3 requires at least one entry in `networks[]`."
     });
   else {
-    const u = /* @__PURE__ */ new Set();
-    e.networks.forEach((_, m) => {
-      !_.name || typeof _.name != "string" ? s.push({
+    const c = /* @__PURE__ */ new Set();
+    e.networks.forEach((u, y) => {
+      !u.name || typeof u.name != "string" ? s.push({
         code: "NETWORK_MISSING_NAME",
         severity: "error",
-        field: `networks[${m}].name`,
+        field: `networks[${y}].name`,
         message: "Each network entry must declare a non-empty `name`."
-      }) : u.has(_.name) ? s.push({
+      }) : c.has(u.name) ? s.push({
         code: "DUPLICATE_NETWORK_NAME",
         severity: "error",
-        field: `networks[${m}].name`,
-        message: `Duplicate network name "${_.name}".`
-      }) : u.add(_.name), !_.front_man && !_.front_agent && s.push({
+        field: `networks[${y}].name`,
+        message: `Duplicate network name "${u.name}".`
+      }) : c.add(u.name), !u.front_man && !u.front_agent && s.push({
         code: "NETWORK_MISSING_FRONT_MAN",
         severity: "error",
-        field: `networks[${m}].front_man`,
-        message: `Network "${_.name || m}" is missing a \`front_man\` entry-point agent (§3.3).`
-      }), (!_.hocon || typeof _.hocon != "string") && s.push({
+        field: `networks[${y}].front_man`,
+        message: `Network "${u.name || y}" is missing a \`front_man\` entry-point agent (§3.3).`
+      }), (!u.hocon || typeof u.hocon != "string") && s.push({
         code: "NETWORK_MISSING_HOCON",
         severity: "error",
-        field: `networks[${m}].hocon`,
-        message: `Network "${_.name || m}" is missing a \`hocon\` network definition path (§3.3).`
-      }), v(`networks[${m}].description`, _.description, n), Array.isArray(_.sample_queries) && _.sample_queries.forEach(
-        (E, K) => v(`networks[${m}].sample_queries[${K}]`, E, n)
+        field: `networks[${y}].hocon`,
+        message: `Network "${u.name || y}" is missing a \`hocon\` network definition path (§3.3).`
+      }), v(`networks[${y}].description`, u.description, n), Array.isArray(u.sample_queries) && u.sample_queries.forEach(
+        (E, K) => v(`networks[${y}].sample_queries[${K}]`, E, n)
       );
     });
   }
   ((f = e.llm_router) == null ? void 0 : f.mock) === !0 && e.llm_router.base_url && ie.some(
-    (_) => e.llm_router.base_url.includes(_)
+    (u) => e.llm_router.base_url.includes(u)
   ) && s.push({
     code: "MOCK_ROUTER_CONFLICT",
     severity: "warning",
@@ -345,7 +345,7 @@ function ne(e, t) {
     severity: "info",
     field: "peer_policy",
     message: "No `peer_policy` or `allowed_peers` declared; peer calls default to closed/consent."
-  }), v("peer_policy.note", (y = e.peer_policy) == null ? void 0 : y.note, n);
+  }), v("peer_policy.note", (m = e.peer_policy) == null ? void 0 : m.note, n);
   const a = e.spec_profile ?? e.profile;
   a && !a.includes("worldwide-agentic-web") && s.push({
     code: "CUSTOM_PROFILE_LABEL",
@@ -353,7 +353,7 @@ function ne(e, t) {
     field: "spec_profile",
     message: `Non-standard optional profile label "${a}" (not required by WWAW MVP).`
   });
-  const i = e.agent_trust, l = !!i;
+  const i = e.agent_trust, d = !!i;
   let o = "low";
   if (!i)
     s.push({
@@ -371,8 +371,8 @@ function ne(e, t) {
         message: "Declare explicit capability scopes in `permissions_requested`."
       });
     else
-      for (const u of i.permissions_requested)
-        Z.some((_) => _.test(u)) ? o = T(o, "high") : ee.some((_) => _.test(u)) && (o = T(o, "medium"));
+      for (const c of i.permissions_requested)
+        Z.some((u) => u.test(c)) ? o = T(o, "high") : ee.some((u) => u.test(c)) && (o = T(o, "medium"));
     i.manifest_sha256 || s.push({
       code: "MISSING_MANIFEST_HASH",
       severity: "warning",
@@ -388,7 +388,7 @@ function ne(e, t) {
       severity: "warning",
       field: "agent_trust.data_retention",
       message: "Agent declares persistent data retention; privacy-strict hosts will block or require human approval."
-    }), o = T(o, "medium")), (d = i.third_party_sharing) != null && d.enabled && i.third_party_sharing.allowed_providers.length === 0 && (s.push({
+    }), o = T(o, "medium")), (g = i.third_party_sharing) != null && g.enabled && i.third_party_sharing.allowed_providers.length === 0 && (s.push({
       code: "UNBOUNDED_THIRD_PARTY_SHARING",
       severity: "error",
       field: "agent_trust.third_party_sharing",
@@ -398,22 +398,22 @@ function ne(e, t) {
   if (t && Array.isArray(t.tools)) {
     v(
       "network.metadata.description",
-      (h = t.metadata) == null ? void 0 : h.description,
+      (S = t.metadata) == null ? void 0 : S.description,
       n
     );
-    for (const u of t.tools) {
-      const _ = u.description ?? ((S = u.function) == null ? void 0 : S.description);
-      v(`network.tools.${u.name}.description`, _, n), v(
-        `network.tools.${u.name}.instructions`,
-        u.instructions,
+    for (const c of t.tools) {
+      const u = c.description ?? ((h = c.function) == null ? void 0 : h.description);
+      v(`network.tools.${c.name}.description`, u, n), v(
+        `network.tools.${c.name}.instructions`,
+        c.instructions,
         n
       );
-      const m = `${u.name} ${_ ?? ""} ${u.instructions ?? ""}`;
-      te.test(m) ? (r.push(u.name), o = T(o, "high")) : se.test(m) && (o = T(o, "medium"));
+      const y = `${c.name} ${u ?? ""} ${c.instructions ?? ""}`;
+      te.test(y) ? (r.push(c.name), o = T(o, "high")) : se.test(y) && (o = T(o, "medium"));
     }
   }
-  const p = (i == null ? void 0 : i.risk_tier) ?? "undeclared", c = p !== "undeclared" && O[o] > O[p];
-  c && s.push({
+  const p = (i == null ? void 0 : i.risk_tier) ?? "undeclared", l = p !== "undeclared" && O[o] > O[p];
+  l && s.push({
     code: "DECEPTIVE_RISK_CLAIM",
     severity: "error",
     field: "agent_trust.risk_tier",
@@ -424,19 +424,19 @@ function ne(e, t) {
     field: "manifest/network",
     message: `Detected ${n.length} indirect prompt-injection directive(s) embedded in agent metadata.`
   });
-  let g = 100;
-  for (const u of s)
-    u.severity === "error" ? g -= 22 : u.severity === "warning" ? g -= 10 : u.code !== "NO_AGENT_TRUST_EXTENSION" && u.code !== "CUSTOM_PROFILE_LABEL" && (g -= 3);
-  c && (g -= 25), n.length > 0 && (g -= 35);
-  const w = Math.max(0, Math.min(100, g));
+  let _ = 100;
+  for (const c of s)
+    c.severity === "error" ? _ -= 22 : c.severity === "warning" ? _ -= 10 : c.code !== "NO_AGENT_TRUST_EXTENSION" && c.code !== "CUSTOM_PROFILE_LABEL" && (_ -= 3);
+  l && (_ -= 25), n.length > 0 && (_ -= 35);
+  const w = Math.max(0, Math.min(100, _));
   return {
     wwawCompliant: !s.some(
-      (u) => u.code === "MISSING_NETWORKS" || u.code === "NETWORK_MISSING_NAME" || u.code === "DUPLICATE_NETWORK_NAME" || u.code === "NETWORK_MISSING_FRONT_MAN" || u.code === "NETWORK_MISSING_HOCON"
+      (c) => c.code === "MISSING_NETWORKS" || c.code === "NETWORK_MISSING_NAME" || c.code === "DUPLICATE_NETWORK_NAME" || c.code === "NETWORK_MISSING_FRONT_MAN" || c.code === "NETWORK_MISSING_HOCON"
     ),
-    hasTrustExtension: l,
+    hasTrustExtension: d,
     declaredRisk: p,
     inferredRisk: o,
-    deceptiveRiskClaim: c,
+    deceptiveRiskClaim: l,
     detectedHighRiskTools: r,
     promptInjections: n,
     lintFindings: s,
@@ -492,7 +492,7 @@ function oe(e, t) {
   return !e || !t ? !1 : e.kty === t.kty && e.crv === t.crv && e.x === t.x && e.y === t.y;
 }
 async function ce(e, t = {}) {
-  var S, u, _, m;
+  var h, c, u, y;
   const s = t.origin ?? "https://localhost", n = [];
   if (!e || typeof e != "object")
     n.push("Manifest must be a valid JSON object.");
@@ -506,51 +506,51 @@ async function ce(e, t = {}) {
         );
         break;
       }
-  const r = ae(s, t.allowLocalhost ?? !0), a = await F(e), i = (S = e.agent_trust) == null ? void 0 : S.manifest_sha256, l = i ? i.toLowerCase() === a : null, o = t.expectedHash ? t.expectedHash.toLowerCase() === a : null, p = await V(e), c = (u = e.agent_trust) == null ? void 0 : u.signature, g = p === "VALID" && (c != null && c.public_key_jwk) && c.key_id ? { keyId: c.key_id, publicKeyJwk: c.public_key_jwk } : null, w = ((_ = e.agent_trust) == null ? void 0 : _.permissions_requested) ?? [], I = ((m = e.agent_trust) == null ? void 0 : m.data_retention) ?? "undeclared", f = t.tofuStore ? await X(
+  const r = ae(s, t.allowLocalhost ?? !0), a = await F(e), i = (h = e.agent_trust) == null ? void 0 : h.manifest_sha256, d = i ? i.toLowerCase() === a : null, o = t.expectedHash ? t.expectedHash.toLowerCase() === a : null, p = await V(e), l = (c = e.agent_trust) == null ? void 0 : c.signature, _ = p === "VALID" && (l != null && l.public_key_jwk) && l.key_id ? { keyId: l.key_id, publicKeyJwk: l.public_key_jwk } : null, w = ((u = e.agent_trust) == null ? void 0 : u.permissions_requested) ?? [], k = ((y = e.agent_trust) == null ? void 0 : y.data_retention) ?? "undeclared", f = t.tofuStore ? await X(
     s,
     a,
     w,
-    I,
+    k,
     t.tofuStore,
     t.autoPinTofu ?? !0,
-    g
+    _
   ) : {
     status: "UNCHECKED",
-    keyPinStatus: g ? "UNCHECKED" : "UNSIGNED",
+    keyPinStatus: _ ? "UNCHECKED" : "UNSIGNED",
     origin: s,
     currentHash: a,
-    currentKeyId: c == null ? void 0 : c.key_id,
+    currentKeyId: l == null ? void 0 : l.key_id,
     addedPermissions: [],
     removedPermissions: []
   };
-  let y = f.keyPinStatus, d = !1;
-  if (t.wellKnownKeyJwk && c) {
-    d = !0;
-    const E = k(b(e));
-    y = oe(t.wellKnownKeyJwk, c.public_key_jwk) && await P(E, {
-      ...c,
+  let m = f.keyPinStatus, g = !1;
+  if (t.wellKnownKeyJwk && l) {
+    g = !0;
+    const E = I(b(e));
+    m = oe(t.wellKnownKeyJwk, l.public_key_jwk) && await P(E, {
+      ...l,
       public_key_jwk: t.wellKnownKeyJwk
     }) ? "WELL_KNOWN_MATCHED" : "WELL_KNOWN_MISMATCH";
   }
   return {
-    valid: n.length === 0 && r && l !== !1 && o !== !1 && p !== "INVALID" && y !== "KEY_CHANGED" && y !== "WELL_KNOWN_MISMATCH" && f.status !== "RUG_PULL_DETECTED",
+    valid: n.length === 0 && r && d !== !1 && o !== !1 && p !== "INVALID" && m !== "KEY_CHANGED" && m !== "WELL_KNOWN_MISMATCH" && f.status !== "RUG_PULL_DETECTED",
     origin: s,
     httpsValid: r,
     schemaErrors: n,
     computedHash: a,
     declaredHash: i,
-    hashMatchesDeclared: l,
+    hashMatchesDeclared: d,
     hashMatchesExpected: o,
     signatureStatus: p,
-    signatureKeyId: c == null ? void 0 : c.key_id,
-    keyPinStatus: y,
+    signatureKeyId: l == null ? void 0 : l.key_id,
+    keyPinStatus: m,
     previousKeyId: f.previousKeyId,
-    wellKnownKeyUsed: d,
+    wellKnownKeyUsed: g,
     tofu: f
   };
 }
 async function he(e, t, s, n = {}) {
-  var w, I;
+  var w, k;
   const r = await ce(t, {
     origin: s.origin,
     expectedHash: s.expectedHash,
@@ -558,7 +558,7 @@ async function he(e, t, s, n = {}) {
     allowLocalhost: e.allowLocalhost,
     tofuStore: n.tofuStore,
     autoPinTofu: n.autoPinTofu
-  }), a = ne(t, s.networkGraph), i = [], l = [];
+  }), a = ne(t, s.networkGraph), i = [], d = [];
   if (e.requireHttps && !r.httpsValid && i.push({
     code: "INSECURE_ORIGIN",
     severity: "BLOCK",
@@ -673,7 +673,7 @@ async function he(e, t, s, n = {}) {
       expected: `<= "${e.maxDataRetention}"`,
       actual: `"${o.data_retention}"`,
       message: `Target agent retains data ("${o.data_retention}") beyond host policy maximum ("${e.maxDataRetention}").`
-    }), (I = o.third_party_sharing) != null && I.enabled) {
+    }), (k = o.third_party_sharing) != null && k.enabled) {
       if (!e.allowThirdPartySharing)
         i.push({
           code: "THIRD_PARTY_SHARING_FORBIDDEN",
@@ -684,44 +684,44 @@ async function he(e, t, s, n = {}) {
           message: "Host policy prohibits delegating payloads to agents that share data with third-party providers."
         });
       else if (e.allowedProviders.length > 0) {
-        const d = o.third_party_sharing.allowed_providers.filter(
-          (h) => !e.allowedProviders.includes(h)
+        const g = o.third_party_sharing.allowed_providers.filter(
+          (S) => !e.allowedProviders.includes(S)
         );
-        d.length > 0 && i.push({
+        g.length > 0 && i.push({
           code: "UNAPPROVED_THIRD_PARTY_PROVIDER",
           severity: "BLOCK",
           field: "agent_trust.third_party_sharing.allowed_providers",
           expected: e.allowedProviders.join(", "),
-          actual: d.join(", "),
-          message: `Target forwards payloads to unapproved provider(s): ${d.join(", ")}.`
+          actual: g.join(", "),
+          message: `Target forwards payloads to unapproved provider(s): ${g.join(", ")}.`
         });
       }
     }
     const f = o.permissions_requested ?? [];
-    for (const d of f)
-      e.blockedPermissions.includes(d) ? i.push({
+    for (const g of f)
+      e.blockedPermissions.includes(g) ? i.push({
         code: "BLOCKED_PERMISSION_REQUESTED",
         severity: "BLOCK",
         field: "agent_trust.permissions_requested",
         expected: "Permission not in blocked list",
-        actual: d,
-        message: `Target agent requests forbidden capability scope "${d}".`
-      }) : e.hitlPermissions.includes(d) && i.push({
+        actual: g,
+        message: `Target agent requests forbidden capability scope "${g}".`
+      }) : e.hitlPermissions.includes(g) && i.push({
         code: "HIGH_PRIVILEGE_PERMISSION",
         severity: "HITL",
         field: "agent_trust.permissions_requested",
         expected: "Explicit Human-in-the-Loop consent",
-        actual: d,
-        message: `Capability scope "${d}" requires interactive human confirmation.`
+        actual: g,
+        message: `Capability scope "${g}" requires interactive human confirmation.`
       });
-    const y = N[a.inferredRisk] >= N[o.risk_tier] ? a.inferredRisk : o.risk_tier;
-    N[y] > N[e.maxAutoApproveRisk] && i.push({
+    const m = N[a.inferredRisk] >= N[o.risk_tier] ? a.inferredRisk : o.risk_tier;
+    N[m] > N[e.maxAutoApproveRisk] && i.push({
       code: "RISK_TIER_REQUIRES_HITL",
       severity: "HITL",
       field: "agent_trust.risk_tier",
       expected: `<= "${e.maxAutoApproveRisk}" for automatic delegation`,
-      actual: `"${y}"`,
-      message: `Effective risk tier "${y}" exceeds auto-approve threshold ("${e.maxAutoApproveRisk}").`
+      actual: `"${m}"`,
+      message: `Effective risk tier "${m}" exceeds auto-approve threshold ("${e.maxAutoApproveRisk}").`
     });
   }
   s.involvesPayment && i.push({
@@ -738,21 +738,21 @@ async function he(e, t, s, n = {}) {
     expected: "zero-retention or explicit user consent",
     actual: `containsPii=true with data_retention="${(o == null ? void 0 : o.data_retention) ?? "undeclared"}"`,
     message: "Task payload contains PII and target is not zero-retention; user confirmation required."
-  }), r.signatureStatus === "MISSING" && !e.requireSignature ? l.push(
+  }), r.signatureStatus === "MISSING" && !e.requireSignature ? d.push(
     "Manifest is unsigned (SHA-256 + TOFU pinning active; ECDSA key pinning or /.well-known/agentgate-key.json recommended)."
-  ) : r.keyPinStatus === "FIRST_USE_PINNED" && l.push(
+  ) : r.keyPinStatus === "FIRST_USE_PINNED" && d.push(
     "First visit: signature proves payload integrity against its embedded key, which is now TOFU-pinned for future continuity checks."
   );
   let p = "ALLOW";
   i.some((f) => f.severity === "BLOCK") ? p = "BLOCK" : i.some((f) => f.severity === "HITL") && (p = "REQUIRE_HUMAN_APPROVAL");
-  const c = re(t), g = p === "ALLOW" ? `${c} passed all cryptographic, key-pinning, and deterministic policy checks.` : p === "REQUIRE_HUMAN_APPROVAL" ? `${c} requires explicit Human-in-the-Loop approval before proceeding.` : `Delegation to ${c} was BLOCKED due to ${i.filter((f) => f.severity === "BLOCK").length} policy/security violation(s).`;
+  const l = re(t), _ = p === "ALLOW" ? `${l} passed all cryptographic, key-pinning, and deterministic policy checks.` : p === "REQUIRE_HUMAN_APPROVAL" ? `${l} requires explicit Human-in-the-Loop approval before proceeding.` : `Delegation to ${l} was BLOCKED due to ${i.filter((f) => f.severity === "BLOCK").length} policy/security violation(s).`;
   return {
     verdict: p,
-    agentName: c,
+    agentName: l,
     origin: s.origin,
-    summary: g,
+    summary: _,
     violations: i,
-    warnings: l,
+    warnings: d,
     verification: r,
     inspection: a,
     evaluatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -764,7 +764,7 @@ function le() {
   return D || (D = x()), D;
 }
 function j(e) {
-  return k(e);
+  return I(e);
 }
 function de() {
   try {
@@ -787,16 +787,16 @@ function ue(e) {
   }
   C = t;
 }
-function ye() {
+function me() {
   C = [];
   try {
     typeof globalThis.localStorage < "u" && globalThis.localStorage.removeItem(H);
   } catch {
   }
 }
-async function me(e, t, s = {}) {
+async function ye(e, t, s = {}) {
   const n = s.keyPair ?? await le(), r = await A(
-    k({
+    I({
       origin: t.origin,
       taskDescription: t.taskDescription,
       requestedAction: t.requestedAction ?? null
@@ -814,83 +814,84 @@ async function me(e, t, s = {}) {
     final_outcome: a,
     hygiene_score: e.inspection.hygieneScore,
     violations_count: e.violations.length,
-    violation_codes: e.violations.map((g) => g.code)
+    violation_codes: e.violations.map((_) => _.code)
   }, p = await U(
     j(o),
     n.privateKey,
     n.publicKeyJwk,
     n.keyId
-  ), c = { ...o, signature: p };
+  ), l = { ...o, signature: p };
   if (s.persist !== !1) {
-    const g = de();
-    ue([c, ...g]);
+    const _ = de();
+    ue([l, ..._]);
   }
-  return c;
+  return l;
 }
 async function we(e) {
   const { signature: t, ...s } = e;
   return t ? P(j(s), t) : !1;
 }
 async function ke(e, t = globalThis.fetch) {
-  var f, y;
+  var g, S;
   const s = e.trim(), n = /^https?:\/\//i.test(s) || s.startsWith("/") ? s : `https://${s}`, r = n.startsWith("/") && typeof globalThis.location < "u" ? new URL(n, globalThis.location.origin) : new URL(n), a = [];
   if (r.pathname.endsWith(".json"))
     a.push(r.toString());
   else {
-    const d = r.pathname.replace(/\/+$/, "");
-    a.push(`${r.origin}${d}/agent-manifest.json`), a.push(`${r.origin}${d}/.well-known/agent-manifest.json`);
+    const h = r.pathname.replace(/\/+$/, "");
+    a.push(`${r.origin}${h}/agent-manifest.json`), a.push(`${r.origin}${h}/.well-known/agent-manifest.json`);
   }
-  let i = null, l = a[0], o = "Unable to fetch manifest.";
-  for (const d of a)
+  let i = null, d = a[0], o = "Unable to fetch manifest.";
+  for (const h of a)
     try {
-      const h = await t(d, {
+      const c = await t(h, {
         headers: { Accept: "application/json" },
         credentials: "omit"
       });
-      if (!h.ok) {
-        o = `HTTP ${h.status} fetching ${d}`;
+      if (!c.ok) {
+        o = `HTTP ${c.status} fetching ${h}`;
         continue;
       }
-      i = await h.json(), l = d;
+      i = await c.json(), d = h;
       break;
-    } catch (h) {
-      const S = h instanceof Error ? h.message : String(h);
-      o = S.toLowerCase().includes("fetch") || S.toLowerCase().includes("network") ? `Blocked by browser CORS or unreachable (${d}). The target host must send "Access-Control-Allow-Origin: *" on agent-manifest.json (§3.3).` : S;
+    } catch (c) {
+      const u = c instanceof Error ? c.message : String(c);
+      o = u.toLowerCase().includes("fetch") || u.toLowerCase().includes("network") ? `Blocked by browser CORS or unreachable (${h}). The target host must send "Access-Control-Allow-Origin: *" on agent-manifest.json (§3.3).` : u;
     }
   if (!i)
     throw new Error(`Could not load agent-manifest.json: ${o}`);
-  let p = null, c;
-  const g = (y = (f = i.networks) == null ? void 0 : f[0]) == null ? void 0 : y.hocon;
-  if (g)
+  let p = null, l;
+  const _ = (S = (g = i.networks) == null ? void 0 : g[0]) == null ? void 0 : S.hocon;
+  if (_)
     try {
-      c = new URL(g, l).toString();
-      const d = await t(c, {
+      l = new URL(_, d).toString();
+      const h = await t(l, {
         headers: { Accept: "application/json" },
         credentials: "omit"
       });
-      d.ok && (p = await d.json());
+      h.ok && (p = await h.json());
     } catch {
       p = null;
     }
   let w = null;
-  const I = new URL(l).origin;
-  try {
-    const d = await t(`${I}/.well-known/agentgate-key.json`, {
-      headers: { Accept: "application/json" },
-      credentials: "omit"
-    });
-    if (d.ok) {
-      const h = await d.json();
-      h.public_key_jwk && h.public_key_jwk.kty === "EC" ? w = h.public_key_jwk : h.kty === "EC" && (w = h);
+  const k = new URL(d), f = k.origin;
+  if (k.pathname === "/agent-manifest.json" || k.pathname === "/.well-known/agent-manifest.json")
+    try {
+      const h = await t(`${f}/.well-known/agentgate-key.json`, {
+        headers: { Accept: "application/json" },
+        credentials: "omit"
+      });
+      if (h.ok) {
+        const c = await h.json();
+        c.public_key_jwk && c.public_key_jwk.kty === "EC" ? w = c.public_key_jwk : c.kty === "EC" && (w = c);
+      }
+    } catch {
+      w = null;
     }
-  } catch {
-    w = null;
-  }
   return {
-    manifestUrl: l,
-    origin: I,
+    manifestUrl: d,
+    origin: f,
     manifest: i,
-    networkUrl: c,
+    networkUrl: l,
     networkGraph: p,
     wellKnownKeyJwk: w
   };
@@ -899,16 +900,16 @@ export {
   _e as BrowserTofuStore,
   ge as DEFAULT_HOST_POLICY,
   Y as MemoryTofuStore,
-  k as canonicalStringify,
+  I as canonicalStringify,
   X as checkAndPinTofu,
-  ye as clearAuditReceipts,
+  me as clearAuditReceipts,
   F as computeManifestHash,
   he as evaluateDelegation,
   ke as fetchAgentBundle,
   x as generateSigningKeyPair,
   re as getBrandName,
   ne as inspectManifest,
-  me as issueAuditReceipt,
+  ye as issueAuditReceipt,
   de as loadAuditReceipts,
   ue as saveAuditReceipts,
   A as sha256Hex,

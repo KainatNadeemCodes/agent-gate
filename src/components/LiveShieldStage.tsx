@@ -171,7 +171,8 @@ export function LiveShieldStage({
           taskDescription: site.taskDescription,
           involvesPayment: site.involvesPayment,
           containsPii: site.containsPii,
-          wellKnownKeyJwk: bundle.wellKnownKeyJwk,
+          // Demo scenarios represent independent external origins; do not validate them against AgentGate's own /.well-known key
+          wellKnownKeyJwk: null,
           networkGraph,
         };
 

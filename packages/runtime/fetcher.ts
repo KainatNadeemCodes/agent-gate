@@ -85,26 +85,34 @@ export async function fetchAgentBundle(
   }
 
   // Optional out-of-band publisher signing key at /.well-known/agentgate-key.json
+  // Applies to root site manifests (/agent-manifest.json or /.well-known/agent-manifest.json).
   let wellKnownKeyJwk: JsonWebKey | null = null;
-  const origin = new URL(manifestUrl).origin;
-  try {
-    const keyRes = await fetchImpl(`${origin}/.well-known/agentgate-key.json`, {
-      headers: { Accept: 'application/json' },
-      credentials: 'omit',
-    });
-    if (keyRes.ok) {
-      const keyDoc = (await keyRes.json()) as {
-        public_key_jwk?: JsonWebKey;
-        kty?: string;
-      };
-      if (keyDoc.public_key_jwk && keyDoc.public_key_jwk.kty === 'EC') {
-        wellKnownKeyJwk = keyDoc.public_key_jwk;
-      } else if (keyDoc.kty === 'EC') {
-        wellKnownKeyJwk = keyDoc as JsonWebKey;
+  const parsedManifestUrl = new URL(manifestUrl);
+  const origin = parsedManifestUrl.origin;
+  const isRootManifest =
+    parsedManifestUrl.pathname === '/agent-manifest.json' ||
+    parsedManifestUrl.pathname === '/.well-known/agent-manifest.json';
+
+  if (isRootManifest) {
+    try {
+      const keyRes = await fetchImpl(`${origin}/.well-known/agentgate-key.json`, {
+        headers: { Accept: 'application/json' },
+        credentials: 'omit',
+      });
+      if (keyRes.ok) {
+        const keyDoc = (await keyRes.json()) as {
+          public_key_jwk?: JsonWebKey;
+          kty?: string;
+        };
+        if (keyDoc.public_key_jwk && keyDoc.public_key_jwk.kty === 'EC') {
+          wellKnownKeyJwk = keyDoc.public_key_jwk;
+        } else if (keyDoc.kty === 'EC') {
+          wellKnownKeyJwk = keyDoc as JsonWebKey;
+        }
       }
+    } catch {
+      wellKnownKeyJwk = null;
     }
-  } catch {
-    wellKnownKeyJwk = null;
   }
 
   return {
