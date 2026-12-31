@@ -26,67 +26,32 @@ export function Header({
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#E6E6E1]/90 bg-[#F7F7F4]/85 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
         {/* Brand */}
         <button
           type="button"
           onClick={() => onSelectTab('shield')}
-          className="flex items-center gap-2.5 text-left"
+          className="flex items-center gap-2 text-left"
         >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0C0F14] text-white shadow-sm">
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0C0F14] text-white shadow-sm sm:h-9 sm:w-9">
             <ShieldCheck className="h-4 w-4" />
           </span>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-[15px] font-extrabold tracking-tight text-[#0C0F14]">
-                AgentGate
-              </span>
-              <span className="hidden rounded-full border border-[#E2E2DC] bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-[#5A6270] md:inline">
-                9.3 KB
-              </span>
-            </div>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[15px] font-extrabold tracking-tight text-[#0C0F14]">
+              AgentGate
+            </span>
+            <span className="hidden rounded-full border border-[#E2E2DC] bg-white px-2 py-0.5 font-mono text-[10px] font-semibold text-[#5A6270] md:inline">
+              10.5 KB
+            </span>
           </div>
         </button>
 
-        {/* Centered Pill Navigation */}
-        <nav
-          aria-label="Primary"
-          className="flex flex-wrap items-center gap-1 rounded-full border border-[#E5E5E0] bg-white/90 p-1 shadow-xs"
-        >
-          {tabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onSelectTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? 'bg-[#0C0F14] text-white shadow-xs'
-                    : 'text-[#5A6270] hover:text-[#0C0F14]'
-                }`}
-              >
-                {tab.label}
-                {typeof tab.count === 'number' && tab.count > 0 && (
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
-                      active ? 'bg-white/20 text-white' : 'bg-[#F1F1ED] text-[#0C0F14]'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Right Utilities */}
-        <div className="flex items-center gap-2">
+        {/* Right Utilities (ordered neatly on mobile next to brand, right on desktop) */}
+        <div className="flex items-center gap-1.5 sm:order-3 sm:gap-2">
           <button
             type="button"
             onClick={onOpenPolicy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E2DC] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0C0F14] transition hover:border-[#C8C8C0]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#0C0F14] transition hover:border-[#C8C8C0]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-[#5A6270]" />
             <span>Policy</span>
@@ -106,6 +71,39 @@ export function Header({
             <span>Add to Browser</span>
           </button>
         </div>
+
+        {/* Centered Pill Navigation (full-width clean wrap on 390px mobile) */}
+        <nav
+          aria-label="Primary"
+          className="order-3 flex w-full flex-wrap items-center justify-center gap-1 rounded-2xl border border-[#E5E5E0] bg-white/90 p-1 shadow-2xs sm:order-2 sm:w-auto sm:rounded-full"
+        >
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelectTab(tab.id)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3.5 sm:text-xs ${
+                  active
+                    ? 'bg-[#0C0F14] text-white shadow-2xs'
+                    : 'text-[#5A6270] hover:text-[#0C0F14]'
+                }`}
+              >
+                {tab.label}
+                {typeof tab.count === 'number' && tab.count > 0 && (
+                  <span
+                    className={`rounded-full px-1.5 font-mono text-[10px] ${
+                      active ? 'bg-white/20 text-white' : 'bg-[#F1F1ED] text-[#0C0F14]'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </header>
   );

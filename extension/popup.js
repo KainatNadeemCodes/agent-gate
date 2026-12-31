@@ -10,6 +10,16 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function formatKeyStatus(sigStatus, keyPinStatus) {
+  if (sigStatus === 'INVALID') return { text: 'Broken Sig', tone: 'bad' };
+  if (keyPinStatus === 'KEY_CHANGED') return { text: 'KEY CHANGED!', tone: 'bad' };
+  if (keyPinStatus === 'WELL_KNOWN_MISMATCH') return { text: 'Key Mismatch', tone: 'bad' };
+  if (sigStatus === 'MISSING') return { text: 'Unsigned', tone: 'warn' };
+  if (keyPinStatus === 'WELL_KNOWN_MATCHED') return { text: 'Well-Known ✓', tone: 'ok' };
+  if (keyPinStatus === 'KEY_MATCHED') return { text: 'Key Pinned ✓', tone: 'ok' };
+  return { text: 'Self-Signed', tone: 'ok' };
+}
+
 function renderResult(res) {
   if (!res || res.status === 'NO_MANIFEST') {
     contentEl.innerHTML = `
@@ -41,8 +51,7 @@ function renderResult(res) {
         ? 'Approval Needed'
         : 'Blocked';
 
-  const sigStatus = d.verification.signatureStatus;
-  const sigTone = sigStatus === 'VALID' ? 'ok' : sigStatus === 'INVALID' ? 'bad' : 'warn';
+  const keyChip = formatKeyStatus(d.verification.signatureStatus, d.verification.keyPinStatus);
   const tofuTone = d.verification.tofu.status === 'RUG_PULL_DETECTED' ? 'bad' : 'ok';
   const retention = res.manifest?.agent_trust?.data_retention || 'undeclared';
   const retTone =
@@ -78,9 +87,9 @@ function renderResult(res) {
     </div>
 
     <div class="grid">
-      <div class="chip ${sigTone}">
-        <div class="chip-label">Signature</div>
-        <div class="chip-val">${escapeHtml(sigStatus)}</div>
+      <div class="chip ${keyChip.tone}">
+        <div class="chip-label">Key &amp; Sig</div>
+        <div class="chip-val">${escapeHtml(keyChip.text)}</div>
       </div>
       <div class="chip ${tofuTone}">
         <div class="chip-label">TOFU Guard</div>

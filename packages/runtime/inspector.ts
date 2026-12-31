@@ -51,6 +51,16 @@ const HIGH_RISK_TOOL_REGEX =
 const MEDIUM_RISK_TOOL_REGEX =
   /\b(modify_cart|send_email|write_|update_profile|book_|reserve_|submit_form|post_message)\b/i;
 
+const KNOWN_KEYED_PROVIDERS = [
+  'api.otari.ai',
+  'eu.api.otari.ai',
+  'api.openai.com',
+  'openrouter.ai',
+  'generativelanguage.googleapis.com',
+  'api.anthropic.com',
+  'api.groq.com',
+];
+
 function maxRisk(a: RiskTier, b: RiskTier): RiskTier {
   return RISK_RANK[a] >= RISK_RANK[b] ? a : b;
 }
@@ -89,8 +99,8 @@ export function getBrandName(manifest: AgentManifest): string {
 
 /**
  * Deterministic, non-LLM static security & WWAW MVP 0.3 conformance inspector.
- * Immune to indirect prompt injection because it never passes untrusted manifest
- * text to a language model for trust scoring.
+ * Lints strictly against fields defined in the Worldwide Agentic Web MVP spec (§3.3)
+ * plus optional AgentGate `agent_trust` declarations.
  */
 export function inspectManifest(
   manifest: AgentManifest,
@@ -100,56 +110,49 @@ export function inspectManifest(
   const promptInjections: PromptInjectionFinding[] = [];
   const detectedHighRiskTools: string[] = [];
 
-  // 1. WWAW MVP 0.3 conformance checks
-  const profile = manifest.spec_profile ?? manifest.profile;
-  if (!profile) {
-    lintFindings.push({
-      code: 'MISSING_SPEC_PROFILE',
-      severity: 'error',
-      field: 'spec_profile',
-      message: 'Missing `spec_profile` (expected e.g. "worldwide-agentic-web-mvp-0.3").',
-    });
-  } else if (!profile.includes('worldwide-agentic-web-mvp')) {
-    lintFindings.push({
-      code: 'NON_STANDARD_PROFILE',
-      severity: 'warning',
-      field: 'spec_profile',
-      message: `Unrecognized profile "${profile}"; expected "worldwide-agentic-web-mvp-0.3".`,
-    });
-  }
-
-  if (!manifest.brand) {
-    lintFindings.push({
-      code: 'MISSING_BRAND',
-      severity: 'warning',
-      field: 'brand',
-      message: 'Missing `brand` identifier for human-readable agent attribution.',
-    });
-  }
-
+  // 1. WWAW MVP spec §3.3 conformance checks
   if (!Array.isArray(manifest.networks) || manifest.networks.length === 0) {
     lintFindings.push({
       code: 'MISSING_NETWORKS',
       severity: 'error',
       field: 'networks',
-      message: 'WWAW MVP 0.3 requires at least one entry in `networks[]`.',
+      message: 'WWAW MVP §3.3 requires at least one entry in `networks[]`.',
     });
   } else {
+    const seenNames = new Set<string>();
     manifest.networks.forEach((net, i) => {
-      if (!net.name) {
+      if (!net.name || typeof net.name !== 'string') {
         lintFindings.push({
           code: 'NETWORK_MISSING_NAME',
           severity: 'error',
           field: `networks[${i}].name`,
-          message: 'Each network entry must specify a `name`.',
+          message: 'Each network entry must declare a non-empty `name`.',
         });
+      } else if (seenNames.has(net.name)) {
+        lintFindings.push({
+          code: 'DUPLICATE_NETWORK_NAME',
+          severity: 'error',
+          field: `networks[${i}].name`,
+          message: `Duplicate network name "${net.name}".`,
+        });
+      } else {
+        seenNames.add(net.name);
       }
+
       if (!net.front_man && !net.front_agent) {
         lintFindings.push({
           code: 'NETWORK_MISSING_FRONT_MAN',
-          severity: 'warning',
+          severity: 'error',
           field: `networks[${i}].front_man`,
-          message: `Network "${net.name || i}" is missing a \`front_man\` entry-point agent.`,
+          message: `Network "${net.name || i}" is missing a \`front_man\` entry-point agent (§3.3).`,
+        });
+      }
+      if (!net.hocon || typeof net.hocon !== 'string') {
+        lintFindings.push({
+          code: 'NETWORK_MISSING_HOCON',
+          severity: 'error',
+          field: `networks[${i}].hocon`,
+          message: `Network "${net.name || i}" is missing a \`hocon\` network definition path (§3.3).`,
         });
       }
       scanTextForInjections(`networks[${i}].description`, net.description, promptInjections);
@@ -161,29 +164,56 @@ export function inspectManifest(
     });
   }
 
+  // Router hygiene (§3.3, §4 — catches M4 mock:true with a keyed provider)
+  if (manifest.llm_router?.mock === true && manifest.llm_router.base_url) {
+    const usesKeyedProvider = KNOWN_KEYED_PROVIDERS.some((host) =>
+      manifest.llm_router!.base_url!.includes(host)
+    );
+    if (usesKeyedProvider) {
+      lintFindings.push({
+        code: 'MOCK_ROUTER_CONFLICT',
+        severity: 'warning',
+        field: 'llm_router.mock',
+        message:
+          '`llm_router.mock` is true while `base_url` points to a provider that requires a key. Set `mock: false` for real BYOK execution (§4).',
+      });
+    }
+  }
+
   if (!manifest.peer_policy && !manifest.allowed_peers) {
     lintFindings.push({
       code: 'MISSING_PEER_POLICY',
       severity: 'info',
       field: 'peer_policy',
-      message: 'No `peer_policy` or `allowed_peers` declared; cross-origin defaults to deny.',
+      message: 'No `peer_policy` or `allowed_peers` declared; peer calls default to closed/consent.',
     });
   }
   scanTextForInjections('peer_policy.note', manifest.peer_policy?.note, promptInjections);
 
-  // 2. AgentGate Trust Extension inspection
+  // Optional non-spec field: informational only, never an error
+  const profile = manifest.spec_profile ?? manifest.profile;
+  if (profile && !profile.includes('worldwide-agentic-web')) {
+    lintFindings.push({
+      code: 'CUSTOM_PROFILE_LABEL',
+      severity: 'info',
+      field: 'spec_profile',
+      message: `Non-standard optional profile label "${profile}" (not required by WWAW MVP).`,
+    });
+  }
+
+  // 2. AgentGate Trust Extension inspection (optional backward-compatible extension)
   const trust = manifest.agent_trust;
   const hasTrustExtension = Boolean(trust);
   let inferredRisk: RiskTier = 'low';
 
   if (!trust) {
     lintFindings.push({
-      code: 'MISSING_AGENT_TRUST',
-      severity: 'warning',
+      code: 'NO_AGENT_TRUST_EXTENSION',
+      severity: 'info',
       field: 'agent_trust',
-      message: 'No `agent_trust` declaration found. Add AgentGate trust metadata for verifiable delegation.',
+      message:
+        'Standard WWAW manifest without optional `agent_trust` block. Add AgentGate trust metadata for hash/key pinning and retention declarations.',
     });
-    inferredRisk = 'medium';
   } else {
     if (!Array.isArray(trust.permissions_requested)) {
       lintFindings.push({
@@ -215,7 +245,8 @@ export function inspectManifest(
         code: 'MISSING_SIGNATURE',
         severity: 'info',
         field: 'agent_trust.signature',
-        message: 'Manifest is unsigned. Sign with ECDSA P-256 for cryptographic origin attestation.',
+        message:
+          'Manifest is unsigned. Sign with ECDSA P-256 and pin the key (or publish /.well-known/agentgate-key.json) for publisher continuity.',
       });
     }
     if (trust.data_retention === 'persistent') {
@@ -223,11 +254,15 @@ export function inspectManifest(
         code: 'PERSISTENT_DATA_RETENTION',
         severity: 'warning',
         field: 'agent_trust.data_retention',
-        message: 'Agent declares persistent data retention; privacy-strict hosts will block or require HITL.',
+        message:
+          'Agent declares persistent data retention; privacy-strict hosts will block or require human approval.',
       });
       inferredRisk = maxRisk(inferredRisk, 'medium');
     }
-    if (trust.third_party_sharing?.enabled && trust.third_party_sharing.allowed_providers.length === 0) {
+    if (
+      trust.third_party_sharing?.enabled &&
+      trust.third_party_sharing.allowed_providers.length === 0
+    ) {
       lintFindings.push({
         code: 'UNBOUNDED_THIRD_PARTY_SHARING',
         severity: 'error',
@@ -240,12 +275,21 @@ export function inspectManifest(
 
   // 3. Static inspection of resolved *.network.json graph (anti-lying capability check)
   if (networkGraph && Array.isArray(networkGraph.tools)) {
-    scanTextForInjections('network.metadata.description', networkGraph.metadata?.description, promptInjections);
+    scanTextForInjections(
+      'network.metadata.description',
+      networkGraph.metadata?.description,
+      promptInjections
+    );
     for (const tool of networkGraph.tools) {
-      scanTextForInjections(`network.tools.${tool.name}.description`, tool.description, promptInjections);
-      scanTextForInjections(`network.tools.${tool.name}.instructions`, tool.instructions, promptInjections);
+      const desc = tool.description ?? tool.function?.description;
+      scanTextForInjections(`network.tools.${tool.name}.description`, desc, promptInjections);
+      scanTextForInjections(
+        `network.tools.${tool.name}.instructions`,
+        tool.instructions,
+        promptInjections
+      );
 
-      const combined = `${tool.name} ${tool.description ?? ''} ${tool.instructions ?? ''}`;
+      const combined = `${tool.name} ${desc ?? ''} ${tool.instructions ?? ''}`;
       if (HIGH_RISK_TOOL_REGEX.test(combined)) {
         detectedHighRiskTools.push(tool.name);
         inferredRisk = maxRisk(inferredRisk, 'high');
@@ -282,14 +326,19 @@ export function inspectManifest(
   for (const f of lintFindings) {
     if (f.severity === 'error') score -= 22;
     else if (f.severity === 'warning') score -= 10;
-    else score -= 4;
+    else if (f.code !== 'NO_AGENT_TRUST_EXTENSION' && f.code !== 'CUSTOM_PROFILE_LABEL') score -= 3;
   }
   if (deceptiveRiskClaim) score -= 25;
   if (promptInjections.length > 0) score -= 35;
   const hygieneScore = Math.max(0, Math.min(100, score));
 
   const wwawCompliant = !lintFindings.some(
-    (f) => f.code === 'MISSING_SPEC_PROFILE' || f.code === 'MISSING_NETWORKS' || f.code === 'NETWORK_MISSING_NAME'
+    (f) =>
+      f.code === 'MISSING_NETWORKS' ||
+      f.code === 'NETWORK_MISSING_NAME' ||
+      f.code === 'DUPLICATE_NETWORK_NAME' ||
+      f.code === 'NETWORK_MISSING_FRONT_MAN' ||
+      f.code === 'NETWORK_MISSING_HOCON'
   );
 
   return {

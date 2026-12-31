@@ -52,8 +52,8 @@ export function AuditReceiptLedger({ receipts, onClearReceipts }: AuditReceiptLe
   };
 
   return (
-    <div className="space-y-4">
-      <div className="porcelain-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-5">
+    <div className="min-w-0 space-y-4">
+      <div className="porcelain-card flex flex-wrap items-center justify-between gap-3 rounded-3xl p-4 sm:p-5">
         <div>
           <h2 className="text-base font-bold text-[#0C0F14]">
             Signed Audit Receipts ({receipts.length})
@@ -118,8 +118,8 @@ export function AuditReceiptLedger({ receipts, onClearReceipts }: AuditReceiptLe
                       <span className="text-sm font-bold text-[#0C0F14]">{r.agent_name}</span>
                       <span className="font-mono text-[11px] text-[#8A92A0]">{r.receipt_id}</span>
                     </div>
-                    <div className="mt-1 flex flex-wrap gap-3 font-mono text-[11px] text-[#6B7280]">
-                      <span>{r.origin}</span>
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-[#6B7280]">
+                      <span className="break-all">{r.origin}</span>
                       <span>sha256: {r.manifest_sha256.slice(0, 12)}...</span>
                       <span>{new Date(r.timestamp).toLocaleTimeString()}</span>
                     </div>

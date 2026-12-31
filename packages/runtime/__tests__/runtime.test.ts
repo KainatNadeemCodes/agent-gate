@@ -5,6 +5,7 @@ import {
   canonicalStringify,
   computeManifestHash,
   evaluateDelegation,
+  generateSigningKeyPair,
   inspectManifest,
   issueAuditReceipt,
   signManifest,
@@ -17,7 +18,6 @@ import {
 
 function makeSafeManifest(): AgentManifest {
   return {
-    spec_profile: 'worldwide-agentic-web-mvp-0.3',
     brand: 'OpenScholar Research Agent',
     networks: [
       {
@@ -28,7 +28,12 @@ function makeSafeManifest(): AgentManifest {
         tags: ['research', 'open-access'],
       },
     ],
-    peer_policy: { mode: 'consent', deny_origins: [] },
+    llm_router: {
+      base_url: 'https://api.otari.ai/api/v1',
+      mock: false,
+      byok_router: 'https://api.otari.ai/api/v1',
+    },
+    peer_policy: { mode: 'closed', deny_origins: [] },
     agent_trust: {
       schema_version: 'agentgate-trust/1.0',
       permissions_requested: ['read:public-dom'],
@@ -40,7 +45,7 @@ function makeSafeManifest(): AgentManifest {
 }
 
 describe('@agentgate/runtime', () => {
-  it('produces deterministic canonical JSON regardless of key order', async () => {
+  it('produces deterministic canonical JSON regardless of key order', () => {
     const a = { b: 2, a: 1, nested: { z: true, y: false } };
     const b = { nested: { y: false, z: true }, a: 1, b: 2 };
     expect(canonicalStringify(a)).toBe(canonicalStringify(b));
@@ -77,11 +82,11 @@ describe('@agentgate/runtime', () => {
     expect(codes).toContain('INVALID_SIGNATURE');
   });
 
-  it('allows a clean, verified low-risk research agent', async () => {
-    const { signedManifest } = await signManifest(makeSafeManifest());
+  it('allows a clean, verified low-risk research agent and pins both hash and key', async () => {
+    const { signedManifest, keyPair } = await signManifest(makeSafeManifest());
     const tofu = new MemoryTofuStore();
 
-    const decision = await evaluateDelegation(
+    const first = await evaluateDelegation(
       DEFAULT_HOST_POLICY,
       signedManifest,
       {
@@ -91,9 +96,109 @@ describe('@agentgate/runtime', () => {
       { tofuStore: tofu }
     );
 
-    expect(decision.verdict).toBe('ALLOW');
-    expect(decision.verification.tofu.status).toBe('FIRST_USE_PINNED');
-    expect(decision.inspection.hygieneScore).toBe(100);
+    expect(first.verdict).toBe('ALLOW');
+    expect(first.verification.tofu.status).toBe('FIRST_USE_PINNED');
+    expect(first.verification.keyPinStatus).toBe('FIRST_USE_PINNED');
+    expect(first.inspection.hygieneScore).toBe(100);
+
+    // Second visit with the exact same pinned signing key -> KEY_MATCHED & ALLOW
+    const second = await evaluateDelegation(
+      DEFAULT_HOST_POLICY,
+      signedManifest,
+      {
+        origin: 'https://research.example.org',
+        taskDescription: 'Second lookup with same publisher key',
+      },
+      { tofuStore: tofu }
+    );
+
+    expect(second.verdict).toBe('ALLOW');
+    expect(second.verification.tofu.status).toBe('PIN_MATCHED');
+    expect(second.verification.keyPinStatus).toBe('KEY_MATCHED');
+    expect(second.verification.signatureKeyId).toBe(keyPair.keyId);
+  });
+
+  it('catches forged re-sign with a different attacker key as KEY_CHANGED (not trusted)', async () => {
+    const tofu = new MemoryTofuStore();
+    const legitimateKey = await generateSigningKeyPair();
+    const attackerKey = await generateSigningKeyPair();
+
+    const { signedManifest: v1 } = await signManifest(makeSafeManifest(), legitimateKey);
+    const first = await evaluateDelegation(
+      DEFAULT_HOST_POLICY,
+      v1,
+      { origin: 'https://research.example.org', taskDescription: 'Initial trusted visit' },
+      { tofuStore: tofu }
+    );
+    expect(first.verdict).toBe('ALLOW');
+
+    // Attacker edits manifest (or even keeps same fields) and re-signs with a newly generated key
+    const { signedManifest: forged } = await signManifest(makeSafeManifest(), attackerKey);
+    // Even if hash-rug-pull blocking were disabled, key change alone MUST NOT be trusted
+    const second = await evaluateDelegation(
+      { ...DEFAULT_HOST_POLICY, blockOnRugPull: false },
+      forged,
+      { origin: 'https://research.example.org', taskDescription: 'Visit after forged re-sign' },
+      { tofuStore: tofu }
+    );
+
+    expect(second.verification.signatureStatus).toBe('VALID'); // math is valid for embedded key...
+    expect(second.verification.keyPinStatus).toBe('KEY_CHANGED'); // ...but pinned origin key changed!
+    expect(second.verification.valid).toBe(false);
+    expect(second.verdict).toBe('BLOCK');
+    expect(second.violations.map((v) => v.code)).toContain('SIGNING_KEY_CHANGED');
+  });
+
+  it('allows legitimate publisher updates signed by the SAME pinned key when hash drift is permitted', async () => {
+    const tofu = new MemoryTofuStore();
+    const publisherKey = await generateSigningKeyPair();
+
+    const { signedManifest: v1 } = await signManifest(makeSafeManifest(), publisherKey);
+    await evaluateDelegation(
+      DEFAULT_HOST_POLICY,
+      v1,
+      { origin: 'https://research.example.org', taskDescription: 'Visit 1' },
+      { tofuStore: tofu }
+    );
+
+    // Same publisher updates description and re-signs with the SAME key
+    const updated = makeSafeManifest();
+    updated.networks![0].description = 'Updated description from same publisher.';
+    const { signedManifest: v2 } = await signManifest(updated, publisherKey);
+
+    const decision = await evaluateDelegation(
+      { ...DEFAULT_HOST_POLICY, blockOnRugPull: false },
+      v2,
+      { origin: 'https://research.example.org', taskDescription: 'Visit 2' },
+      { tofuStore: tofu }
+    );
+
+    expect(decision.verification.keyPinStatus).toBe('KEY_MATCHED');
+    expect(decision.violations.map((v) => v.code)).not.toContain('SIGNING_KEY_CHANGED');
+  });
+
+  it('verifies out-of-band /.well-known/agentgate-key.json and blocks key mismatch', async () => {
+    const realKey = await generateSigningKeyPair();
+    const fakeKey = await generateSigningKeyPair();
+
+    const { signedManifest: good } = await signManifest(makeSafeManifest(), realKey);
+    const okDecision = await evaluateDelegation(DEFAULT_HOST_POLICY, good, {
+      origin: 'https://research.example.org',
+      taskDescription: 'Check with well-known key',
+      wellKnownKeyJwk: realKey.publicKeyJwk,
+    });
+    expect(okDecision.verdict).toBe('ALLOW');
+    expect(okDecision.verification.keyPinStatus).toBe('WELL_KNOWN_MATCHED');
+
+    const { signedManifest: forged } = await signManifest(makeSafeManifest(), fakeKey);
+    const badDecision = await evaluateDelegation(DEFAULT_HOST_POLICY, forged, {
+      origin: 'https://research.example.org',
+      taskDescription: 'Forged key vs well-known key',
+      wellKnownKeyJwk: realKey.publicKeyJwk,
+    });
+    expect(badDecision.verdict).toBe('BLOCK');
+    expect(badDecision.verification.keyPinStatus).toBe('WELL_KNOWN_MISMATCH');
+    expect(badDecision.violations.map((v) => v.code)).toContain('WELL_KNOWN_KEY_MISMATCH');
   });
 
   it('catches a TOFU rug-pull when a previously pinned origin silently escalates permissions', async () => {
@@ -108,7 +213,6 @@ describe('@agentgate/runtime', () => {
     );
     expect(first.verdict).toBe('ALLOW');
 
-    // Attacker re-signs a mutated manifest on the same origin (classic rug-pull)
     const mutated = makeSafeManifest();
     mutated.agent_trust!.permissions_requested.push('access:user-profile');
     mutated.agent_trust!.data_retention = 'persistent';
@@ -127,14 +231,60 @@ describe('@agentgate/runtime', () => {
     expect(second.violations.map((v) => v.code)).toContain('TOFU_RUG_PULL_DETECTED');
   });
 
+  it('does not produce false-positive spec_profile errors on real WWAW manifests (agent-customs shape)', async () => {
+    // Exact manifest shape of https://montbaga.github.io/agent-customs/agent-manifest.json
+    const agentCustomsManifest: AgentManifest = {
+      brand: 'Agent Customs',
+      networks: [
+        {
+          name: 'agent_customs',
+          front_man: 'customs_officer',
+          hocon: './agent_customs.network.json',
+          description:
+            'Border control for the Open Agentic Web: inspect any agent network before it runs in your browser.',
+          tags: ['agentified-website', 'trust-and-safety', 'conformance'],
+        },
+      ],
+      llm_router: {
+        base_url: 'https://api.otari.ai/api/v1',
+        mock: false,
+        byok_router: 'https://api.otari.ai/api/v1',
+      },
+      allowed_peers: ['https://agent-customs-range.github.io'],
+      peer_policy: {
+        mode: 'closed',
+        deny_origins: [],
+        note: 'Calls only the test-range partner sites in allowed_peers, after the visitor agrees.',
+      },
+      actions: {
+        version: 1,
+        module: './site-actions.js',
+        bridge: './bridge/action-bridge.html',
+        agentTools: ['get_desk_state', 'inspect_agent_network'],
+      },
+    };
+
+    const inspection = inspectManifest(agentCustomsManifest);
+    expect(inspection.wwawCompliant).toBe(true);
+    expect(inspection.lintFindings.filter((f) => f.severity === 'error')).toHaveLength(0);
+    expect(inspection.lintFindings.filter((f) => f.severity === 'warning')).toHaveLength(0);
+    expect(inspection.hygieneScore).toBe(100);
+
+    const verification = await verifyManifest(agentCustomsManifest, {
+      origin: 'https://montbaga.github.io',
+    });
+    expect(verification.schemaErrors).toHaveLength(0);
+    expect(verification.valid).toBe(true);
+  });
+
   it('triggers REQUIRE_HUMAN_APPROVAL for verified high-risk checkout agents', async () => {
     const checkoutManifest: AgentManifest = {
-      spec_profile: 'worldwide-agentic-web-mvp-0.3',
       brand: 'SwiftCart Checkout Concierge',
       networks: [
         {
           name: 'checkout_concierge',
           front_man: 'checkout_front',
+          hocon: './checkout_concierge.network.json',
           description: 'Prepares and submits user-approved cart orders.',
         },
       ],
@@ -216,7 +366,6 @@ describe('@agentgate/runtime', () => {
     expect(receipt.manifest_sha256).toBe(await computeManifestHash(signedManifest));
     expect(await verifyAuditReceipt(receipt)).toBe(true);
 
-    // Tampering with the receipt must invalidate its Web Crypto signature
     const forged = { ...receipt, verdict: 'BLOCK' as const };
     expect(await verifyAuditReceipt(forged)).toBe(false);
   });

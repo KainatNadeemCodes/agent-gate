@@ -1,45 +1,82 @@
 {
-  "brand": "AgentGate Trust Firewall",
-  "spec_profile": "worldwide-agentic-web-mvp-0.3",
+  "brand": "AgentGate Trust Shield",
   "networks": [
     {
       "name": "agentgate_auditor",
       "front_man": "trust_auditor_front",
       "hocon": "./agentgate_auditor.network.json",
-      "description": "Browser-native trust verification, manifest linting, TOFU rug-pull detection, and deterministic policy firewall for the Open Agentic Web.",
+      "description": "Audits Open Agentic Web manifests for WWAW compliance, prompt injection, key-pinning continuity, and deterministic delegation policy verdicts.",
       "tags": [
+        "agentified-website",
         "trust-firewall",
         "security",
         "manifest-linter",
-        "browser-native",
-        "interoperability"
+        "conformance"
       ],
       "sample_queries": [
-        "Audit a remote agent-manifest.json for WWAW MVP 0.3 compliance and prompt injection.",
-        "Verify cryptographic SHA-256 integrity and evaluate delegation policy before sharing PII."
+        "Audit https://montbaga.github.io/agent-customs/ and summarize any findings.",
+        "Evaluate whether delegating a read-only lookup to /agent-manifest.json is allowed.",
+        "Show my locally signed AgentGate audit receipts and whether their signatures verify.",
+        "Can you execute a payment or modify a remote website for me?"
       ]
     }
   ],
   "llm_router": {
     "base_url": "https://api.otari.ai/api/v1",
-    "mock": true,
-    "byok_router": "https://api.otari.ai/api/v1",
-    "default_model": "alibaba/qwen3.8-flash"
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
   },
-  "allowed_peers": [
-    "https://worldwideagenticweb.org"
-  ],
+  "allowed_peers": [],
   "peer_policy": {
-    "mode": "consent",
+    "mode": "closed",
     "deny_origins": [],
-    "note": "AgentGate evaluates all external Open Agentic Web origins with deterministic Web Crypto policy checks and explicit Human-in-the-Loop consent."
+    "note": "Local agents and page-local read-only verification actions only."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",
     "network": "agentgate_auditor",
     "front_man": "trust_auditor_front",
     "available": false,
-    "reason": "Zero-dependency client-side Web Crypto runtime; executes 100% inside the visitor's browser."
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#059669"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "agentgate_auditor",
+        "front_man": "trust_auditor_front",
+        "aliases": [
+          "agentgate_auditor",
+          "trust_auditor_front"
+        ],
+        "url": "agentgate_auditor"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "audit_manifest",
+      "evaluate_policy",
+      "get_audit_receipts"
+    ]
   },
   "agent_trust": {
     "schema_version": "agentgate-trust/1.0",
@@ -52,22 +89,22 @@
       "allowed_providers": []
     },
     "risk_tier": "low",
-    "manifest_sha256": "97b654068bf2f46edac6f8eb143a5fa5b64e5f8c002a3e377682295e4c137c93",
+    "manifest_sha256": "afa288c426211f6ebbf0a998bbdd937e98750403fc8a53032768bf6170e27386",
     "signature": {
       "algorithm": "ECDSA-P256-SHA256",
-      "key_id": "agk_eb13e5d907b7",
+      "key_id": "agk_196de6f748dd",
       "public_key_jwk": {
         "key_ops": [
           "verify"
         ],
         "ext": true,
         "kty": "EC",
-        "x": "aTCUm2sTux-fSteFiT8N4jukJ3GS-Fga03Vmj72MmZE",
-        "y": "Z0VDUgzBzOSxSb67xMC2SSomuhqIuxZ7XBm_QJOc1Fk",
+        "x": "RyqMbpZXndGBKYUTzBk0QF6_z_KSxL4EVwDSNsHj6FU",
+        "y": "uAj3MiBrr2avIVeqG3-yYRZtxtug8012ojhtFcb4FSQ",
         "crv": "P-256"
       },
-      "sig_base64": "upxTe3QiJQ8UlDsrDaLoszhmhjEUDunFqM7MkQ+6FWXOAB+wg8Idgl+OkAks3m9HFqdb45tY68dugs/W/VYmdg==",
-      "signed_at": "2026-12-30T10:47:44.769Z"
+      "sig_base64": "f5yWDTPl92MOaiKB8BEhftNFw6XcODPUZzyz1jl4jMLxTcu45VCOakzTqzbAXxhyvcOgtV4UQaxnsZ9wyagDPg==",
+      "signed_at": "2026-12-31T18:42:38.420Z"
     }
   }
 }

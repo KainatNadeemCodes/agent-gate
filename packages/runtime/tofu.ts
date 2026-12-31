@@ -1,5 +1,7 @@
+import { canonicalStringify } from './crypto';
 import type {
   DataRetentionTier,
+  KeyPinStatus,
   TofuCheckResult,
   TofuPinRecord,
   TofuPinStore,
@@ -88,10 +90,28 @@ export class BrowserTofuStore implements TofuPinStore {
   }
 }
 
+export interface SigningKeyInfo {
+  keyId: string;
+  publicKeyJwk: JsonWebKey;
+}
+
+function jwksMatch(a?: JsonWebKey, b?: JsonWebKey): boolean {
+  if (!a || !b) return false;
+  return (
+    a.kty === b.kty &&
+    a.crv === b.crv &&
+    a.x === b.x &&
+    a.y === b.y &&
+    canonicalStringify({ kty: a.kty, crv: a.crv, x: a.x, y: a.y }) ===
+      canonicalStringify({ kty: b.kty, crv: b.crv, x: b.x, y: b.y })
+  );
+}
+
 /**
- * Trust-On-First-Use (TOFU) rug-pull detector.
- * Pins the canonical manifest hash on first contact and alerts with a structured
- * capability diff if the remote origin mutates its manifest between delegations.
+ * Trust-On-First-Use (TOFU) manifest hash + signing-key pin detector.
+ * Pins both the canonical manifest SHA-256 and the origin's ECDSA public key JWK
+ * on first contact so re-signing a modified manifest with a newly generated key
+ * is caught as KEY_CHANGED rather than trusted.
  */
 export async function checkAndPinTofu(
   origin: string,
@@ -99,7 +119,8 @@ export async function checkAndPinTofu(
   permissions: string[],
   dataRetention: DataRetentionTier | 'undeclared',
   store: TofuPinStore,
-  autoPin = true
+  autoPin = true,
+  signingKey?: SigningKeyInfo | null
 ): Promise<TofuCheckResult> {
   const existing = await store.get(origin);
   const now = new Date().toISOString();
@@ -111,26 +132,51 @@ export async function checkAndPinTofu(
         manifestHash,
         permissions: [...permissions],
         dataRetention,
+        signingKeyId: signingKey?.keyId,
+        signingPublicKeyJwk: signingKey?.publicKeyJwk,
         firstSeenAt: now,
         lastSeenAt: now,
       });
     }
     return {
       status: 'FIRST_USE_PINNED',
+      keyPinStatus: signingKey ? 'FIRST_USE_PINNED' : 'UNSIGNED',
       origin,
       currentHash: manifestHash,
+      currentKeyId: signingKey?.keyId,
       addedPermissions: [],
       removedPermissions: [],
     };
   }
 
+  // Evaluate signing key continuity independently of manifest hash
+  let keyPinStatus: KeyPinStatus = 'UNSIGNED';
+  if (existing.signingPublicKeyJwk) {
+    if (signingKey && jwksMatch(existing.signingPublicKeyJwk, signingKey.publicKeyJwk)) {
+      keyPinStatus = 'KEY_MATCHED';
+    } else {
+      // Previously signed origin is now unsigned or signed by a DIFFERENT key
+      keyPinStatus = 'KEY_CHANGED';
+    }
+  } else if (signingKey) {
+    keyPinStatus = 'FIRST_USE_PINNED';
+  }
+
   if (existing.manifestHash === manifestHash) {
-    await store.set({ ...existing, lastSeenAt: now });
+    await store.set({
+      ...existing,
+      lastSeenAt: now,
+      signingKeyId: existing.signingKeyId ?? signingKey?.keyId,
+      signingPublicKeyJwk: existing.signingPublicKeyJwk ?? signingKey?.publicKeyJwk,
+    });
     return {
       status: 'PIN_MATCHED',
+      keyPinStatus,
       origin,
       currentHash: manifestHash,
       previousHash: existing.manifestHash,
+      currentKeyId: signingKey?.keyId,
+      previousKeyId: existing.signingKeyId,
       addedPermissions: [],
       removedPermissions: [],
     };
@@ -147,9 +193,12 @@ export async function checkAndPinTofu(
 
   return {
     status: 'RUG_PULL_DETECTED',
+    keyPinStatus,
     origin,
     currentHash: manifestHash,
     previousHash: existing.manifestHash,
+    currentKeyId: signingKey?.keyId,
+    previousKeyId: existing.signingKeyId,
     addedPermissions,
     removedPermissions,
     retentionChanged,

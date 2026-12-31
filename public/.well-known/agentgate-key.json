@@ -1,0 +1,16 @@
+{
+  "schema_version": "agentgate-key/1.0",
+  "algorithm": "ECDSA-P256-SHA256",
+  "key_id": "agk_196de6f748dd",
+  "public_key_jwk": {
+    "key_ops": [
+      "verify"
+    ],
+    "ext": true,
+    "kty": "EC",
+    "x": "RyqMbpZXndGBKYUTzBk0QF6_z_KSxL4EVwDSNsHj6FU",
+    "y": "uAj3MiBrr2avIVeqG3-yYRZtxtug8012ojhtFcb4FSQ",
+    "crv": "P-256"
+  },
+  "published_at": "2026-12-31T18:42:38.422Z"
+}

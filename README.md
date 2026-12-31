@@ -1,39 +1,78 @@
 # AgentGate — The Trust Shield for the Open Agentic Web
 
-> **Zero-dependency browser-native Web Crypto runtime (9.3 KB gzipped)** + **Chrome/Edge Manifest V3 Browser Extension** + **Porcelain Light Trust Sandbox** conforming to the **Worldwide Agentic Web (WWAW) MVP 0.3** specification.
+> **Zero-dependency browser-native Web Crypto SDK (`runtime.js`, 10.5 KB gzipped)** + **Stage 1 Conforming Open Agentic Website (`agentgate_auditor`)** + **Chrome/Edge Manifest V3 Browser Extension**.
 
-## What AgentGate Does
+Live deployment: **https://agent-gate-five.vercel.app/**
 
-Think of AgentGate as a **1Password / MetaMask-style trust shield for AI agents** on the Open Agentic Web. Before your browser agent delegates a task or shares user context with an external website, AgentGate deterministically verifies:
+## Overview
 
-1. **Cryptographic Integrity (`crypto.subtle`)**: Canonical SHA-256 digest + ECDSA P-256 detached signature verification.
-2. **TOFU Rug-Pull Guard**: Pins each origin's manifest hash on first visit and blocks silent permission escalations on subsequent visits.
-3. **Deterministic Non-LLM Prompt-Injection & Deception Shield**: Scans `agent-manifest.json` and `*.network.json` tool graphs without calling an LLM—catching indirect prompt injections and deceptive `risk_tier: "low"` claims.
-4. **Tamper-Evident Audit Receipts**: Logs every `ALLOW`, `REQUIRE_HUMAN_APPROVAL`, and `BLOCK` outcome in a Web Crypto ECDSA-signed JSON receipt stored locally in the browser.
+AgentGate pairs two distinct, complementary surfaces:
 
-## Deliverables
+1. **Live Model Auditor Agent (`agentgate_auditor`, BYOK)** — Runs the published Neuro SAN / WWAW MVP 0.3 network directly in your browser using the official reference runtime (`public/runtime/`) on your chosen LLM provider (**Mozilla Otari** default, or **OpenAI / Google Gemini / OpenRouter / custom**). Every answer is grounded strictly in read-only `website_*` browser verification actions.
+2. **Zero-Key Deterministic Workbench & Browser Extension** — Lets visitors immediately test Safe, High-Risk Checkout (HITL), Rogue Prompt-Injection, and TOFU Key-Swap Rug-Pull delegation scenarios with zero API keys, audit any live Open Agentic Website URL, inspect tamper-evident signed receipts, and install the Chrome/Edge Manifest V3 extension.
 
-| Deliverable | Path | Description |
-| :--- | :--- | :--- |
-| **Chrome / Edge Extension (MV3)** | `extension/` & `public/agentgate-extension.zip` | Load directly into `chrome://extensions` or `edge://extensions`. Auto-scans every visited site's `agent-manifest.json`, updates toolbar badges (`OK` / `!` / `BLK`), and opens the Porcelain Light Trust Shield popup. |
-| **Zero-Dep Browser Runtime** | `public/runtime.js` (`packages/runtime/`) | **9.3 KB gzipped** ESM library powered purely by Web Crypto APIs. |
-| **Trust Schema Extension** | `schemas/agent-trust.schema.json` | Backward-compatible Draft-07 JSON Schema extending WWAW MVP 0.3 `agent-manifest.json`. |
-| **Interactive Live Shield Web App** | `src/` | Porcelain Light web experience featuring an interactive Browser + Extension Shield preview, Live URL Auditor & ECDSA Signer, Audit Receipt Ledger with Tamper Test, and slide-over Policy/BYOK drawer. |
-| **Self-Conforming WWAW Site** | `public/agent-manifest.json` & `public/.well-known/agent-manifest.json` | AgentGate itself publishes a cryptographically signed WWAW MVP 0.3 manifest + `agentgate_auditor.network.json`. |
+## How the Agent Network Runs (BYOK)
 
-## Quick Start
+- `public/agent-manifest.json` publishes the `agentgate_auditor` network (`front_man: trust_auditor_front`, `hocon: ./agentgate_auditor.network.json`) with `llm_router.mock: false` and `https://api.otari.ai/api/v1` as the default BYOK router.
+- `public/agentgate_auditor.hocon` is the source of truth, compiled and validated via the official `agentify-website` build script into `public/agentgate_auditor.network.json`.
+- Visitor API keys stay strictly in browser storage and are sent only to the visitor's chosen LLM router—never committed to the repo and never sent to audited third-party sites.
+- Note: When using the live agent chat, your messages and the public manifest data read by tools are sent from your browser to the LLM provider you configure in **AI model settings**. To remove a locally saved key afterwards, delete the setup in **AI model settings** and close the tab.
+
+## Grounded Site Actions (`public/site-actions.js`)
+
+`agent-manifest.json` declares three read-only grounded actions (`actions.agentTools`) exposed to `trust_auditor_front` as `website_*` tools wrapping `@agentgate/runtime` (`public/runtime.js`):
+
+| Tool Name | Action | Effect | What It Does |
+| :--- | :--- | :--- | :--- |
+| `website_audit_manifest` | `audit_manifest(url)` | `read` | Fetches a remote `agent-manifest.json` + its primary network file and optional `/.well-known/agentgate-key.json`, returning WWAW §3.3 lint findings, prompt-injection detections, declared vs. inferred risk tier, canonical SHA-256 hash, ECDSA signature status, and TOFU key-pin status. |
+| `website_evaluate_policy` | `evaluate_policy(target_origin, task_description)` | `read` | Evaluates a proposed delegation under AgentGate's deterministic host policy and returns `ALLOW`, `REQUIRE_HUMAN_APPROVAL`, or `BLOCK` with structured violation diffs. |
+| `website_get_audit_receipts` | `get_audit_receipts()` | `read` | Reads locally stored signed AgentGate JSON audit receipts and re-verifies each receipt's Web Crypto ECDSA P-256 signature. |
+
+## Peer Action Bridge (`public/bridge/`)
+
+Other Open Agentic Websites can call `https://agent-gate-five.vercel.app/agentgate_auditor` after a visitor consent card.
+
+- `public/bridge/action-bridge.html` and `public/bridge/agent-manifest.json` are generated by `build_network.mjs` (never edited by hand).
+- `public/bridge/bridge-actions.js` shares **only** the three read-only actions (`audit_manifest`, `evaluate_policy`, `get_audit_receipts`) with `availability: "bridge"` and `callerOrigins: ["*"]` (no page DOM access, no writes).
+
+## Cryptographic Key-Pinning Model (Anti-Forgery)
+
+A self-embedded ECDSA public key proves **payload integrity** only—if an attacker edits a manifest and re-signs it with a newly generated key, raw signature math alone would still say `VALID`. AgentGate closes this gap in two layers:
+
+1. **TOFU Origin Key & Hash Pinning**: On first contact with an origin, AgentGate pins both the canonical `manifest_sha256` and the signing key (`key_id` + public ECDSA P-256 JWK). If a later visit presents a manifest signed by a different key (or removes the signature), verification returns **`KEY_CHANGED`** and the deterministic policy engine emits `SIGNING_KEY_CHANGED` (`BLOCK` by default, or `REQUIRE_HUMAN_APPROVAL` if relaxed). Legitimate updates signed by the **same pinned key** return `KEY_MATCHED`.
+2. **Out-of-Band Publisher Key (`/.well-known/agentgate-key.json`)**: Sites can publish their canonical signing key separately at `/.well-known/agentgate-key.json` (as AgentGate itself does). When present, AgentGate verifies the manifest signature directly against that published key (`WELL_KNOWN_MATCHED` vs. `WELL_KNOWN_MISMATCH`).
+
+## Quick Start & Build
 
 ```bash
 npm install
-npm test                # Runs 9 Vitest cryptographic & policy unit tests
-npm run build           # Builds runtime.js (9.3 KB) + extension .zip + web app
-npm run dev             # Launches the Porcelain Light Live Shield locally
+npm test                  # Runs 13 Vitest tests (crypto, key-pinning, forgery, WWAW linting, receipts)
+npm run build             # Builds runtime.js + extension zip (15.5 KB) + Vite production app
+npm run sign:manifests    # Re-signs manifests & publishes /.well-known/agentgate-key.json
+npm run dev               # Launches local dev server
 ```
 
-### Install the Browser Extension Locally (Chrome / Edge / Brave)
-1. Run `npm run build` (or download `/agentgate-extension.zip` from the live site).
+### Install the Browser Extension (Chrome / Edge / Brave)
+1. Download `/agentgate-extension.zip` from the **Extension & SDK** tab (or build `extension/` locally with `npm run build`).
 2. Open `chrome://extensions` or `edge://extensions` and enable **Developer mode**.
-3. Click **Load unpacked** and select the `extension/` folder.
+3. Click **Load unpacked** and select the unzipped `extension/` folder.
+
+## Running the Official Stage 1 Conformance Check
+
+Clone the official spec repository next to this repo and run `check_site.mjs`:
+
+```bash
+git clone https://github.com/cognizant-ai-labs/agentic-web ../agentic-web
+
+# Check live Vercel deployment (scripted turns + full file checks):
+node ../agentic-web/conformance/check_site.mjs https://agent-gate-five.vercel.app/
+
+# With an Otari key to also run the live real-model check (P2):
+CONFORMANCE_OTARI_API_KEY=<your-otari-key> node ../agentic-web/conformance/check_site.mjs https://agent-gate-five.vercel.app/
+
+# Validate HOCON network + generated bridge & discovery artifacts:
+node ../agentic-web/skills/agentify-website/scripts/build_network.mjs public/agentgate_auditor.hocon --manifest public/agent-manifest.json --check
+```
 
 ## License
 

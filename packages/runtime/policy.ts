@@ -1,4 +1,10 @@
-import { computeManifestHash, verifyManifestSignature } from './crypto';
+import {
+  canonicalStringify,
+  computeManifestHash,
+  stripIntegrityFields,
+  verifyManifestSignature,
+  verifyPayloadSignature,
+} from './crypto';
 import { getBrandName, inspectManifest } from './inspector';
 import { checkAndPinTofu } from './tofu';
 import type {
@@ -6,6 +12,7 @@ import type {
   DataRetentionTier,
   DelegationDecision,
   HostPolicy,
+  KeyPinStatus,
   PolicyVerdict,
   PolicyViolation,
   RiskTier,
@@ -49,6 +56,7 @@ export const DEFAULT_HOST_POLICY: HostPolicy = {
   requireSignature: false,
   requireTrustBlock: false,
   blockOnRugPull: true,
+  blockOnKeyChange: true,
   blockOnPromptInjection: true,
   blockOnDeceptiveRisk: true,
   allowedOrigins: [],
@@ -72,17 +80,24 @@ export function validateOriginHttps(origin: string, allowLocalhost = true): bool
   }
 }
 
+function jwksEqual(a?: JsonWebKey | null, b?: JsonWebKey | null): boolean {
+  if (!a || !b) return false;
+  return a.kty === b.kty && a.crv === b.crv && a.x === b.x && a.y === b.y;
+}
+
 export interface VerifyManifestOptions {
   origin?: string;
   expectedHash?: string;
+  wellKnownKeyJwk?: JsonWebKey | null;
   allowLocalhost?: boolean;
   tofuStore?: TofuPinStore;
   autoPinTofu?: boolean;
 }
 
 /**
- * Validates manifest structure, HTTPS/origin rules, canonical SHA-256 digest,
- * optional ECDSA P-256 signature, and optional TOFU rug-pull pin state.
+ * Validates WWAW manifest structure (§3.3), HTTPS/origin rules, canonical SHA-256 digest,
+ * ECDSA P-256 signature, optional `/.well-known/agentgate-key.json` key match, and TOFU
+ * hash + signing-key pin continuity.
  */
 export async function verifyManifest(
   manifest: AgentManifest,
@@ -94,11 +109,17 @@ export async function verifyManifest(
   if (!manifest || typeof manifest !== 'object') {
     schemaErrors.push('Manifest must be a valid JSON object.');
   } else {
-    if (!manifest.spec_profile && !manifest.profile) {
-      schemaErrors.push('Missing WWAW `spec_profile` or `profile` field.');
-    }
     if (!Array.isArray(manifest.networks) || manifest.networks.length === 0) {
-      schemaErrors.push('Manifest must declare at least one network in `networks[]`.');
+      schemaErrors.push('Manifest must declare at least one network in `networks[]` (§3.3).');
+    } else {
+      for (const net of manifest.networks) {
+        if (!net.name || (!net.front_man && !net.front_agent) || !net.hocon) {
+          schemaErrors.push(
+            'Each network entry must specify `name`, `front_man`, and `hocon` (§3.3).'
+          );
+          break;
+        }
+      }
     }
   }
 
@@ -111,6 +132,12 @@ export async function verifyManifest(
     : null;
   const signatureStatus = await verifyManifestSignature(manifest);
 
+  const sig = manifest.agent_trust?.signature;
+  const signingKey =
+    signatureStatus === 'VALID' && sig?.public_key_jwk && sig.key_id
+      ? { keyId: sig.key_id, publicKeyJwk: sig.public_key_jwk }
+      : null;
+
   const permissions = manifest.agent_trust?.permissions_requested ?? [];
   const dataRetention = manifest.agent_trust?.data_retention ?? 'undeclared';
 
@@ -121,15 +148,34 @@ export async function verifyManifest(
         permissions,
         dataRetention,
         options.tofuStore,
-        options.autoPinTofu ?? true
+        options.autoPinTofu ?? true,
+        signingKey
       )
     : {
         status: 'UNCHECKED' as const,
+        keyPinStatus: (signingKey ? 'UNCHECKED' : 'UNSIGNED') as KeyPinStatus,
         origin,
         currentHash: computedHash,
+        currentKeyId: sig?.key_id,
         addedPermissions: [],
         removedPermissions: [],
       };
+
+  // Optional out-of-band /.well-known/agentgate-key.json verification
+  let keyPinStatus: KeyPinStatus = tofu.keyPinStatus;
+  let wellKnownKeyUsed = false;
+
+  if (options.wellKnownKeyJwk && sig) {
+    wellKnownKeyUsed = true;
+    const canonical = canonicalStringify(stripIntegrityFields(manifest));
+    const verifiedAgainstWellKnown =
+      jwksEqual(options.wellKnownKeyJwk, sig.public_key_jwk) &&
+      (await verifyPayloadSignature(canonical, {
+        ...sig,
+        public_key_jwk: options.wellKnownKeyJwk,
+      }));
+    keyPinStatus = verifiedAgainstWellKnown ? 'WELL_KNOWN_MATCHED' : 'WELL_KNOWN_MISMATCH';
+  }
 
   const valid =
     schemaErrors.length === 0 &&
@@ -137,6 +183,8 @@ export async function verifyManifest(
     hashMatchesDeclared !== false &&
     hashMatchesExpected !== false &&
     signatureStatus !== 'INVALID' &&
+    keyPinStatus !== 'KEY_CHANGED' &&
+    keyPinStatus !== 'WELL_KNOWN_MISMATCH' &&
     tofu.status !== 'RUG_PULL_DETECTED';
 
   return {
@@ -149,7 +197,10 @@ export async function verifyManifest(
     hashMatchesDeclared,
     hashMatchesExpected,
     signatureStatus,
-    signatureKeyId: manifest.agent_trust?.signature?.key_id,
+    signatureKeyId: sig?.key_id,
+    keyPinStatus,
+    previousKeyId: tofu.previousKeyId,
+    wellKnownKeyUsed,
     tofu,
   };
 }
@@ -161,7 +212,7 @@ export interface EvaluateDelegationOptions {
 
 /**
  * Deterministic, non-LLM policy firewall comparing HostPolicy against a remote
- * agent's manifest, cryptographic integrity, TOFU pin history, and static tool graph.
+ * agent's manifest, cryptographic integrity, TOFU key/hash pin history, and static tool graph.
  */
 export async function evaluateDelegation(
   hostPolicy: HostPolicy,
@@ -172,6 +223,7 @@ export async function evaluateDelegation(
   const verification = await verifyManifest(targetManifest, {
     origin: taskContext.origin,
     expectedHash: taskContext.expectedHash,
+    wellKnownKeyJwk: taskContext.wellKnownKeyJwk,
     allowLocalhost: hostPolicy.allowLocalhost,
     tofuStore: options.tofuStore,
     autoPinTofu: options.autoPinTofu,
@@ -218,7 +270,7 @@ export async function evaluateDelegation(
     });
   }
 
-  // 2. Cryptographic integrity & TOFU Rug-Pull checks
+  // 2. Cryptographic integrity, Key Pinning & TOFU Rug-Pull checks
   if (verification.hashMatchesDeclared === false) {
     violations.push({
       code: 'MANIFEST_HASH_MISMATCH',
@@ -226,7 +278,8 @@ export async function evaluateDelegation(
       field: 'agent_trust.manifest_sha256',
       expected: verification.computedHash,
       actual: verification.declaredHash ?? 'none',
-      message: 'Manifest payload was tampered with: computed SHA-256 does not match declared manifest_sha256.',
+      message:
+        'Manifest payload was tampered with: computed SHA-256 does not match declared manifest_sha256.',
     });
   }
 
@@ -248,7 +301,8 @@ export async function evaluateDelegation(
       field: 'agent_trust.signature',
       expected: 'Valid ECDSA-P256-SHA256 signature',
       actual: 'Signature verification failed',
-      message: 'Cryptographic ECDSA signature failed verification — manifest may be forged or altered.',
+      message:
+        'Cryptographic ECDSA signature failed verification — manifest was modified after signing.',
     });
   } else if (hostPolicy.requireSignature && verification.signatureStatus === 'MISSING') {
     violations.push({
@@ -258,6 +312,30 @@ export async function evaluateDelegation(
       expected: 'Signed manifest',
       actual: 'Unsigned',
       message: 'Host policy requires cryptographically signed manifests.',
+    });
+  }
+
+  if (verification.keyPinStatus === 'WELL_KNOWN_MISMATCH') {
+    violations.push({
+      code: 'WELL_KNOWN_KEY_MISMATCH',
+      severity: 'BLOCK',
+      field: 'agent_trust.signature.public_key_jwk',
+      expected: 'Key published at /.well-known/agentgate-key.json',
+      actual: verification.signatureKeyId ?? 'unmatched key',
+      message:
+        'Manifest signature does not match the publisher key served at /.well-known/agentgate-key.json.',
+    });
+  }
+
+  if (verification.keyPinStatus === 'KEY_CHANGED') {
+    violations.push({
+      code: 'SIGNING_KEY_CHANGED',
+      severity: hostPolicy.blockOnKeyChange ? 'BLOCK' : 'HITL',
+      field: 'agent_trust.signature.key_id',
+      expected: `Pinned origin key ${verification.previousKeyId ?? 'unknown'}`,
+      actual: verification.signatureKeyId ?? 'unsigned / removed key',
+      message:
+        'Signing key changed! A self-embedded key cannot prove publisher identity after changing from the TOFU-pinned key; possible forged re-sign.',
     });
   }
 
@@ -319,11 +397,11 @@ export async function evaluateDelegation(
         field: 'agent_trust',
         expected: 'Declared privacy & permission bounds',
         actual: 'No agent_trust metadata',
-        message: 'Target site does not publish `agent_trust` metadata; explicit human approval required.',
+        message:
+          'Target site publishes a standard WWAW manifest without optional `agent_trust` metadata; explicit human approval required.',
       });
     }
   } else {
-    // 4a. Data Retention check
     if (RETENTION_RANK[trust.data_retention] > RETENTION_RANK[hostPolicy.maxDataRetention]) {
       violations.push({
         code: 'DATA_RETENTION_EXCEEDED',
@@ -335,7 +413,6 @@ export async function evaluateDelegation(
       });
     }
 
-    // 4b. Third-party LLM / data sharing check
     if (trust.third_party_sharing?.enabled) {
       if (!hostPolicy.allowThirdPartySharing) {
         violations.push({
@@ -344,7 +421,8 @@ export async function evaluateDelegation(
           field: 'agent_trust.third_party_sharing',
           expected: 'enabled: false',
           actual: `enabled: true (${trust.third_party_sharing.allowed_providers.join(', ') || 'unspecified providers'})`,
-          message: 'Host policy prohibits delegating payloads to agents that share data with third-party providers.',
+          message:
+            'Host policy prohibits delegating payloads to agents that share data with third-party providers.',
         });
       } else if (hostPolicy.allowedProviders.length > 0) {
         const unapproved = trust.third_party_sharing.allowed_providers.filter(
@@ -363,7 +441,6 @@ export async function evaluateDelegation(
       }
     }
 
-    // 4c. Permission Scope checks
     const perms = trust.permissions_requested ?? [];
     for (const perm of perms) {
       if (hostPolicy.blockedPermissions.includes(perm)) {
@@ -371,7 +448,7 @@ export async function evaluateDelegation(
           code: 'BLOCKED_PERMISSION_REQUESTED',
           severity: 'BLOCK',
           field: 'agent_trust.permissions_requested',
-          expected: `Permission not in blocked list`,
+          expected: 'Permission not in blocked list',
           actual: perm,
           message: `Target agent requests forbidden capability scope "${perm}".`,
         });
@@ -387,7 +464,6 @@ export async function evaluateDelegation(
       }
     }
 
-    // 4d. Effective Risk Tier threshold
     const effectiveRisk: RiskTier =
       RISK_RANK[inspection.inferredRisk] >= RISK_RANK[trust.risk_tier]
         ? inspection.inferredRisk
@@ -423,12 +499,19 @@ export async function evaluateDelegation(
       field: 'taskContext.containsPii',
       expected: 'zero-retention or explicit user consent',
       actual: `containsPii=true with data_retention="${trust?.data_retention ?? 'undeclared'}"`,
-      message: 'Task payload contains PII and target is not zero-retention; user confirmation required.',
+      message:
+        'Task payload contains PII and target is not zero-retention; user confirmation required.',
     });
   }
 
   if (verification.signatureStatus === 'MISSING' && !hostPolicy.requireSignature) {
-    warnings.push('Manifest is unsigned (SHA-256 + TOFU pinning active, ECDSA signature recommended).');
+    warnings.push(
+      'Manifest is unsigned (SHA-256 + TOFU pinning active; ECDSA key pinning or /.well-known/agentgate-key.json recommended).'
+    );
+  } else if (verification.keyPinStatus === 'FIRST_USE_PINNED') {
+    warnings.push(
+      'First visit: signature proves payload integrity against its embedded key, which is now TOFU-pinned for future continuity checks.'
+    );
   }
 
   // 6. Final deterministic verdict
@@ -442,9 +525,9 @@ export async function evaluateDelegation(
   const agentName = getBrandName(targetManifest);
   const summary =
     verdict === 'ALLOW'
-      ? `${agentName} passed all cryptographic, TOFU, and deterministic policy checks.`
+      ? `${agentName} passed all cryptographic, key-pinning, and deterministic policy checks.`
       : verdict === 'REQUIRE_HUMAN_APPROVAL'
-        ? `${agentName} is verified but requires explicit Human-in-the-Loop approval before proceeding.`
+        ? `${agentName} requires explicit Human-in-the-Loop approval before proceeding.`
         : `Delegation to ${agentName} was BLOCKED due to ${violations.filter((v) => v.severity === 'BLOCK').length} policy/security violation(s).`;
 
   return {

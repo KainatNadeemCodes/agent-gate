@@ -6,7 +6,6 @@ import {
   type RiskTier,
   type TofuPinRecord,
 } from '@agentgate/runtime';
-import { PROVIDER_PRESETS, type ByokConfig, type ByokProvider } from '../lib/byok';
 
 interface PolicyDrawerProps {
   open: boolean;
@@ -15,8 +14,6 @@ interface PolicyDrawerProps {
   onChangePolicy: (next: HostPolicy) => void;
   tofuPins: TofuPinRecord[];
   onClearPins: () => void;
-  byokConfig: ByokConfig;
-  onSaveByok: (next: ByokConfig) => void;
 }
 
 export function PolicyDrawer({
@@ -26,8 +23,6 @@ export function PolicyDrawer({
   onChangePolicy,
   tofuPins,
   onClearPins,
-  byokConfig,
-  onSaveByok,
 }: PolicyDrawerProps) {
   if (!open) return null;
 
@@ -35,28 +30,13 @@ export function PolicyDrawer({
     onChangePolicy({ ...policy, [key]: value });
   };
 
-  const selectProvider = (provider: ByokProvider) => {
-    if (provider === 'deterministic') {
-      onSaveByok({ ...byokConfig, provider });
-      return;
-    }
-    const preset = PROVIDER_PRESETS[provider];
-    onSaveByok({
-      ...byokConfig,
-      provider,
-      baseUrl: preset.baseUrl,
-      model: preset.model,
-    });
-  };
-
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-[#0C0F14]/35 backdrop-blur-xs">
       <div className="flex h-full w-full max-w-md flex-col border-l border-[#E5E5E0] bg-white shadow-2xl">
-        {/* Drawer Header */}
         <div className="flex items-center justify-between border-b border-[#EFEFEB] px-5 py-4">
           <div>
-            <h2 className="text-sm font-bold text-[#0C0F14]">Firewall Policy &amp; Router</h2>
-            <p className="text-xs text-[#6B7280]">Deterministic rules applied before delegation</p>
+            <h2 className="text-sm font-bold text-[#0C0F14]">Host Firewall Policy</h2>
+            <p className="text-xs text-[#6B7280]">Deterministic rules enforced before delegation</p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -78,9 +58,7 @@ export function PolicyDrawer({
           </div>
         </div>
 
-        {/* Scrollable Content */}
         <div className="flex-1 space-y-6 overflow-y-auto p-5 text-xs">
-          {/* Retention & Risk Thresholds */}
           <div className="space-y-4">
             <div>
               <label className="mb-1.5 block font-semibold text-[#0C0F14]">
@@ -133,12 +111,12 @@ export function PolicyDrawer({
             </div>
           </div>
 
-          {/* Guards */}
           <div className="space-y-2 border-t border-[#EFEFEB] pt-4">
             <div className="mb-2 font-semibold text-[#0C0F14]">Active Shields</div>
             {(
               [
-                ['blockOnRugPull', 'TOFU Rug-Pull Blocker'],
+                ['blockOnKeyChange', 'Block Signing Key Change (KEY_CHANGED)'],
+                ['blockOnRugPull', 'TOFU Hash Rug-Pull Blocker'],
                 ['blockOnPromptInjection', 'Prompt-Injection Shield'],
                 ['blockOnDeceptiveRisk', 'Capability-vs-Claim Guard'],
                 ['requireSignature', 'Require ECDSA P-256 Signature'],
@@ -147,25 +125,24 @@ export function PolicyDrawer({
             ).map(([key, label]) => (
               <label
                 key={key}
-                className="flex cursor-pointer items-center justify-between rounded-xl border border-[#ECECE7] bg-[#FAFAF8] px-3.5 py-2.5 transition hover:border-[#D5D5CE]"
+                className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] px-3.5 py-2.5 transition hover:border-[#D5D5CE]"
               >
                 <span className="font-medium text-[#1F2937]">{label}</span>
                 <input
                   type="checkbox"
                   checked={policy[key]}
                   onChange={(e) => update(key, e.target.checked)}
-                  className="h-4 w-4 accent-[#0C0F14]"
+                  className="h-4 w-4 shrink-0 accent-[#0C0F14]"
                 />
               </label>
             ))}
           </div>
 
-          {/* TOFU Origin Pins */}
           <div className="border-t border-[#EFEFEB] pt-4">
             <div className="mb-2.5 flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[#0C0F14]">
                 <Pin className="h-3.5 w-3.5 text-emerald-600" />
-                TOFU Origin Pins ({tofuPins.length})
+                TOFU Origin &amp; Key Pins ({tofuPins.length})
               </span>
               {tofuPins.length > 0 && (
                 <button
@@ -189,66 +166,29 @@ export function PolicyDrawer({
                   >
                     <div className="truncate font-semibold text-[#0C0F14]">{pin.origin}</div>
                     <div className="truncate text-[#6B7280]">
-                      sha256: {pin.manifestHash.slice(0, 22)}...
+                      sha256: {pin.manifestHash.slice(0, 20)}...
                     </div>
+                    {pin.signingKeyId && (
+                      <div className="truncate text-emerald-700">
+                        pinned key: {pin.signingKeyId}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Optional BYOK LLM Router */}
-          <div className="border-t border-[#EFEFEB] pt-4">
-            <div className="mb-2 flex items-center gap-1.5 font-semibold text-[#0C0F14]">
-              <KeyRound className="h-3.5 w-3.5 text-[#5A6270]" />
-              BYOK Inference Router (Optional)
+          <div className="rounded-2xl border border-[#ECECE7] bg-[#FAFAF8] p-3.5 text-[11px] text-[#5A6270]">
+            <div className="flex items-center gap-1.5 font-semibold text-[#0C0F14]">
+              <KeyRound className="h-3.5 w-3.5 text-emerald-600" />
+              Live Model BYOK Settings
             </div>
-            <p className="mb-3 text-[11px] text-[#6B7280]">
-              Security checks never need an API key. Add a BYOK key only for live post-approval LLM
-              responses.
+            <p className="mt-1 leading-relaxed">
+              Configure your Otari, OpenAI, Gemini, or OpenRouter API key inside{' '}
+              <strong>AI model settings</strong> in the Live Model Agent Chat section on the main
+              page. Keys stay strictly in your browser.
             </p>
-            <div className="grid grid-cols-2 gap-1.5">
-              {(
-                [
-                  ['deterministic', 'Zero-Key Mode'],
-                  ['otari', 'Mozilla Otari'],
-                  ['openai', 'OpenAI'],
-                  ['gemini', 'Google Gemini'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => selectProvider(id)}
-                  className={`rounded-xl border px-3 py-2 text-left font-semibold transition ${
-                    byokConfig.provider === id
-                      ? 'border-[#0C0F14] bg-[#0C0F14] text-white'
-                      : 'border-[#E5E5E0] bg-[#FAFAF8] text-[#5A6270]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {byokConfig.provider !== 'deterministic' && (
-              <div className="mt-3 space-y-2">
-                <input
-                  type="text"
-                  value={byokConfig.model}
-                  onChange={(e) => onSaveByok({ ...byokConfig, model: e.target.value })}
-                  placeholder="Model"
-                  className="w-full rounded-xl border border-[#E2E2DC] bg-white px-3 py-2 font-mono text-xs text-[#0C0F14] focus:border-[#0C0F14] focus:outline-none"
-                />
-                <input
-                  type="password"
-                  value={byokConfig.apiKey}
-                  onChange={(e) => onSaveByok({ ...byokConfig, apiKey: e.target.value })}
-                  placeholder="API Key (stored in sessionStorage only)"
-                  className="w-full rounded-xl border border-[#E2E2DC] bg-white px-3 py-2 font-mono text-xs text-[#0C0F14] focus:border-[#0C0F14] focus:outline-none"
-                />
-              </div>
-            )}
           </div>
         </div>
       </div>

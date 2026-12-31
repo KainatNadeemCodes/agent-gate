@@ -29,9 +29,9 @@ export function ExtensionAndSdk() {
   };
 
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
+    <div className="grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
       {/* Left: Real Chrome / Edge Manifest V3 Extension */}
-      <div className="porcelain-card flex flex-col justify-between rounded-3xl p-6">
+      <div className="porcelain-card flex min-w-0 flex-col justify-between rounded-3xl p-4 sm:p-6">
         <div>
           <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 ring-1 ring-emerald-200">
             <Chrome className="h-3.5 w-3.5" />
@@ -78,13 +78,13 @@ export function ExtensionAndSdk() {
           </a>
           <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#6B7280]">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Powered by runtime.js (9.3 KB)
+            Powered by runtime.js (10.5 KB)
           </span>
         </div>
       </div>
 
       {/* Right: Drop-In Developer SDK */}
-      <div className="porcelain-card flex flex-col justify-between rounded-3xl p-6">
+      <div className="porcelain-card flex min-w-0 flex-col justify-between rounded-3xl p-4 sm:p-6">
         <div>
           <div className="inline-flex items-center gap-1.5 rounded-full bg-[#F1F1ED] px-3 py-1 font-mono text-[11px] font-bold text-[#374151]">
             <Code2 className="h-3.5 w-3.5" />

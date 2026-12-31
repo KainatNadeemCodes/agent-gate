@@ -11,28 +11,34 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  BrowserTofuStore,
   computeManifestHash,
   fetchAgentBundle,
   inspectManifest,
   signManifest,
-  verifyManifestSignature,
+  verifyManifest,
   type AgentManifest,
   type InspectionResult,
+  type KeyPinStatus,
   type NetworkGraph,
 } from '@agentgate/runtime';
 import { TrustRing } from './TrustRing';
 
-const QUICK_URLS = [
+const REAL_SITES = [
+  { label: 'Agent Customs (Live)', url: 'https://montbaga.github.io/agent-customs/' },
+  { label: 'NandaSeal (Live)', url: 'https://cocvn157.github.io/nanda-seal/' },
+  { label: 'Gatehouse (Live)', url: 'https://zuhairhalawa.github.io/gatehouse/' },
+];
+
+const LOCAL_PRESETS = [
   { label: 'AgentGate Self', url: '/agent-manifest.json' },
-  { label: 'OpenScholar', url: '/demo-agents/safe-research/agent-manifest.json' },
-  { label: 'SwiftCart', url: '/demo-agents/high-risk-checkout/agent-manifest.json' },
-  { label: 'FlashDeals', url: '/demo-agents/rogue-harvester/agent-manifest.json' },
+  { label: 'OpenScholar Demo', url: '/demo-agents/safe-research/agent-manifest.json' },
+  { label: 'FlashDeals Threat', url: '/demo-agents/rogue-harvester/agent-manifest.json' },
 ];
 
 const DEFAULT_SAMPLE = JSON.stringify(
   {
     brand: 'My Open Agentic Site',
-    spec_profile: 'worldwide-agentic-web-mvp-0.3',
     networks: [
       {
         name: 'site_assistant',
@@ -41,7 +47,12 @@ const DEFAULT_SAMPLE = JSON.stringify(
         description: 'Answers product questions locally in the visitor browser.',
       },
     ],
-    peer_policy: { mode: 'consent', deny_origins: [] },
+    llm_router: {
+      base_url: 'https://api.otari.ai/api/v1',
+      mock: false,
+      byok_router: 'https://api.otari.ai/api/v1',
+    },
+    peer_policy: { mode: 'closed', deny_origins: [] },
     agent_trust: {
       schema_version: 'agentgate-trust/1.0',
       permissions_requested: ['read:public-dom'],
@@ -54,8 +65,12 @@ const DEFAULT_SAMPLE = JSON.stringify(
   2
 );
 
+const auditTofuStore = new BrowserTofuStore();
+
 export function ManifestLinter() {
-  const [urlInput, setUrlInput] = useState('/agent-manifest.json');
+  const [urlInput, setUrlInput] = useState('https://montbaga.github.io/agent-customs/');
+  const [loadedOrigin, setLoadedOrigin] = useState('https://example.org');
+  const [wellKnownKeyJwk, setWellKnownKeyJwk] = useState<JsonWebKey | null>(null);
   const [jsonText, setJsonText] = useState(DEFAULT_SAMPLE);
   const [networkGraph, setNetworkGraph] = useState<NetworkGraph | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
@@ -65,6 +80,7 @@ export function ManifestLinter() {
   const [inspection, setInspection] = useState<InspectionResult | null>(null);
   const [computedHash, setComputedHash] = useState('');
   const [sigStatus, setSigStatus] = useState<'VALID' | 'INVALID' | 'MISSING'>('MISSING');
+  const [keyPinStatus, setKeyPinStatus] = useState<KeyPinStatus>('UNCHECKED');
   const [copied, setCopied] = useState(false);
   const [signBanner, setSignBanner] = useState<string | null>(null);
 
@@ -76,11 +92,17 @@ export function ManifestLinter() {
         setParseError(null);
         const result = inspectManifest(parsed, networkGraph);
         const hash = await computeManifestHash(parsed);
-        const sig = await verifyManifestSignature(parsed);
+        const verification = await verifyManifest(parsed, {
+          origin: loadedOrigin,
+          wellKnownKeyJwk,
+          tofuStore: auditTofuStore,
+          autoPinTofu: false,
+        });
         if (!cancelled) {
           setInspection(result);
           setComputedHash(hash);
-          setSigStatus(sig);
+          setSigStatus(verification.signatureStatus);
+          setKeyPinStatus(verification.keyPinStatus);
         }
       } catch (err) {
         if (!cancelled) {
@@ -93,7 +115,7 @@ export function ManifestLinter() {
     return () => {
       cancelled = true;
     };
-  }, [jsonText, networkGraph]);
+  }, [jsonText, loadedOrigin, networkGraph, wellKnownKeyJwk]);
 
   const handleFetchUrl = async (targetUrl?: string) => {
     const url = targetUrl ?? urlInput;
@@ -103,10 +125,16 @@ export function ManifestLinter() {
     setSignBanner(null);
     try {
       const bundle = await fetchAgentBundle(url);
+      setLoadedOrigin(bundle.origin);
+      setWellKnownKeyJwk(bundle.wellKnownKeyJwk ?? null);
       setJsonText(JSON.stringify(bundle.manifest, null, 2));
       setNetworkGraph(bundle.networkGraph ?? null);
     } catch (err) {
-      setFetchError(err instanceof Error ? err.message : 'Failed to fetch manifest');
+      setFetchError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to fetch manifest. Remote sites must serve Access-Control-Allow-Origin: *.'
+      );
     } finally {
       setFetching(false);
     }
@@ -117,7 +145,9 @@ export function ManifestLinter() {
       const parsed = JSON.parse(jsonText) as AgentManifest;
       const { signedManifest, keyPair } = await signManifest(parsed);
       setJsonText(JSON.stringify(signedManifest, null, 2));
-      setSignBanner(`Signed with ECDSA P-256 (${keyPair.keyId}) + canonical SHA-256.`);
+      setSignBanner(
+        `Signed in-browser with ECDSA P-256 (${keyPair.keyId}). Publish the public JWK at /.well-known/agentgate-key.json or rely on TOFU key pinning for continuity.`
+      );
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Invalid JSON');
     }
@@ -147,18 +177,33 @@ export function ManifestLinter() {
         ? 'REQUIRE_HUMAN_APPROVAL'
         : 'BLOCK';
 
+  const sigLabel =
+    sigStatus === 'INVALID'
+      ? 'INVALID'
+      : keyPinStatus === 'WELL_KNOWN_MATCHED'
+        ? 'Well-Known Key ✓'
+        : keyPinStatus === 'WELL_KNOWN_MISMATCH'
+          ? 'Well-Known Mismatch'
+          : keyPinStatus === 'KEY_CHANGED'
+            ? 'KEY CHANGED!'
+            : keyPinStatus === 'KEY_MATCHED'
+              ? 'Pinned Key ✓'
+              : sigStatus === 'VALID'
+                ? 'Self-Signed'
+                : 'Unsigned';
+
   return (
-    <div className="space-y-5">
-      {/* Centered Clean URL Search Card */}
-      <div className="porcelain-card rounded-3xl p-5">
+    <div className="min-w-0 space-y-5">
+      {/* Live URL Search Card */}
+      <div className="porcelain-card min-w-0 rounded-3xl p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Globe className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A92A0]" />
             <input
               type="text"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Paste any Open Agentic Website URL (e.g. https://site.com)"
+              placeholder="Paste any Open Agentic Website URL (e.g. https://montbaga.github.io/agent-customs/)"
               className="w-full rounded-full border border-[#E2E2DC] bg-[#FAFAF8] py-2.5 pl-10 pr-4 font-mono text-xs text-[#0C0F14] focus:border-[#0C0F14] focus:bg-white focus:outline-none"
             />
           </div>
@@ -166,40 +211,54 @@ export function ManifestLinter() {
             type="button"
             disabled={fetching}
             onClick={() => handleFetchUrl()}
-            className="inline-flex items-center justify-center gap-2 rounded-full bg-[#0C0F14] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#0C0F14] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
           >
             {fetching ? 'Auditing...' : 'Audit Live URL'}
           </button>
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-medium text-[#8A92A0]">Try live:</span>
-          {QUICK_URLS.map((q) => (
-            <button
-              key={q.url}
-              type="button"
-              onClick={() => handleFetchUrl(q.url)}
-              className="rounded-full border border-[#E5E5E0] bg-white px-3 py-1 text-[11px] font-semibold text-[#374151] transition hover:border-[#0C0F14] hover:text-[#0C0F14]"
-            >
-              {q.label}
-            </button>
-          ))}
+        <div className="mt-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-[#5A6270]">Real WWAW sites:</span>
+            {REAL_SITES.map((q) => (
+              <button
+                key={q.url}
+                type="button"
+                onClick={() => handleFetchUrl(q.url)}
+                className="rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1 text-[11px] font-semibold text-emerald-900 transition hover:border-emerald-500"
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-[#8A92A0]">Local demos:</span>
+            {LOCAL_PRESETS.map((q) => (
+              <button
+                key={q.url}
+                type="button"
+                onClick={() => handleFetchUrl(q.url)}
+                className="rounded-full border border-[#E5E5E0] bg-white px-3 py-1 text-[11px] font-semibold text-[#374151] transition hover:border-[#0C0F14] hover:text-[#0C0F14]"
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {fetchError && (
-          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs text-rose-800">
-            {fetchError}
+          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
+            <strong>Fetch / CORS Notice:</strong> {fetchError}
           </div>
         )}
       </div>
 
       {/* Two-Column Visual Report + JSON Signer */}
-      <div className="grid gap-5 lg:grid-cols-[1.05fr_0.95fr]">
-        {/* Left: Manifest Editor & Signer */}
-        <div className="porcelain-card flex flex-col rounded-3xl p-5">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[1.05fr_0.95fr]">
+        <div className="porcelain-card flex min-w-0 flex-col rounded-3xl p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono text-xs font-bold text-[#0C0F14]">agent-manifest.json</span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleSign}
@@ -213,7 +272,11 @@ export function ManifestLinter() {
                 onClick={handleCopy}
                 className="inline-flex items-center gap-1 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#374151] hover:border-[#0C0F14]"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
                 {copied ? 'Copied' : 'Copy'}
               </button>
               <button
@@ -228,9 +291,9 @@ export function ManifestLinter() {
           </div>
 
           {signBanner && (
-            <div className="mb-3 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
-              <Sparkles className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              {signBanner}
+            <div className="mb-3 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <span>{signBanner}</span>
             </div>
           )}
 
@@ -242,38 +305,46 @@ export function ManifestLinter() {
             }}
             spellCheck={false}
             rows={18}
-            className="w-full flex-1 rounded-2xl border border-[#E6E6E1] bg-[#FAFAF8] p-4 font-mono text-xs leading-relaxed text-[#111827] focus:border-[#0C0F14] focus:bg-white focus:outline-none"
+            className="w-full flex-1 rounded-2xl border border-[#E6E6E1] bg-[#FAFAF8] p-3.5 font-mono text-xs leading-relaxed text-[#111827] focus:border-[#0C0F14] focus:bg-white focus:outline-none sm:p-4"
           />
           {parseError && (
             <p className="mt-2 font-mono text-xs text-rose-600">JSON Error: {parseError}</p>
           )}
         </div>
 
-        {/* Right: Clean Visual Audit Report */}
-        <div className="porcelain-card space-y-5 rounded-3xl p-5">
+        <div className="porcelain-card min-w-0 space-y-5 rounded-3xl p-4 sm:p-5">
           {inspection ? (
             <>
               <div className="flex items-center gap-4">
                 <TrustRing score={inspection.hygieneScore} verdict={ringVerdict} size={74} />
-                <div>
+                <div className="min-w-0">
                   <h3 className="text-base font-bold text-[#0C0F14]">Static Security Audit</h3>
                   <p className="mt-0.5 text-xs text-[#6B7280]">
-                    100% deterministic • immune to prompt injection
+                    WWAW MVP §3.3 linter • non-LLM prompt-injection &amp; key-pinning check
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 text-xs">
                 <MiniCheck
-                  label="WWAW MVP 0.3"
+                  label="WWAW MVP §3.3"
                   ok={inspection.wwawCompliant}
                   text={inspection.wwawCompliant ? 'Compliant' : 'Missing Fields'}
                 />
                 <MiniCheck
-                  label="Signature"
-                  ok={sigStatus === 'VALID'}
+                  label="Key & Signature"
+                  ok={
+                    keyPinStatus === 'WELL_KNOWN_MATCHED' ||
+                    keyPinStatus === 'KEY_MATCHED' ||
+                    sigStatus === 'VALID'
+                  }
                   warn={sigStatus === 'MISSING'}
-                  text={sigStatus}
+                  bad={
+                    sigStatus === 'INVALID' ||
+                    keyPinStatus === 'KEY_CHANGED' ||
+                    keyPinStatus === 'WELL_KNOWN_MISMATCH'
+                  }
+                  text={sigLabel}
                 />
                 <MiniCheck
                   label="Risk Integrity"
@@ -281,7 +352,7 @@ export function ManifestLinter() {
                   text={
                     inspection.deceptiveRiskClaim
                       ? `Lie (${inspection.declaredRisk} → ${inspection.inferredRisk})`
-                      : `${inspection.declaredRisk} verified`
+                      : `${inspection.declaredRisk} (${inspection.inferredRisk} inferred)`
                   }
                 />
                 <MiniCheck
@@ -308,8 +379,8 @@ export function ManifestLinter() {
                 </div>
                 {inspection.lintFindings.length === 0 ? (
                   <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-900">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-                    Zero issues — ready for production on the Open Agentic Web.
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    Zero issues — compliant and hardened for the Open Agentic Web.
                   </div>
                 ) : (
                   <ul className="max-h-60 space-y-2 overflow-y-auto pr-1">
@@ -325,7 +396,7 @@ export function ManifestLinter() {
                         }`}
                       >
                         <div className="font-mono text-[11px] font-bold">{f.code}</div>
-                        <div className="mt-0.5 text-[11px] opacity-90">{f.message}</div>
+                        <div className="mt-0.5 break-words text-[11px] opacity-90">{f.message}</div>
                       </li>
                     ))}
                   </ul>
@@ -347,27 +418,32 @@ function MiniCheck({
   label,
   ok,
   warn,
+  bad,
   text,
 }: {
   label: string;
   ok: boolean;
   warn?: boolean;
+  bad?: boolean;
   text: string;
 }) {
+  const isBad = bad ?? (!ok && !warn);
   return (
-    <div className="rounded-2xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
+    <div className="min-w-0 rounded-2xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
       <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
         {label}
       </div>
-      <div className="mt-1 flex items-center gap-1.5 font-mono text-xs font-bold">
-        {ok ? (
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+      <div className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-xs font-bold">
+        {isBad ? (
+          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
         ) : warn ? (
-          <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
         ) : (
-          <XCircle className="h-3.5 w-3.5 text-rose-600" />
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
         )}
-        <span className={ok ? 'text-emerald-800' : warn ? 'text-amber-800' : 'text-rose-800'}>
+        <span
+          className={`truncate ${isBad ? 'text-rose-800' : warn ? 'text-amber-800' : 'text-emerald-800'}`}
+        >
           {text}
         </span>
       </div>

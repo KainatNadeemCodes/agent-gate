@@ -1,6 +1,11 @@
 @import "tailwindcss";
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
   body {
     font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
     background-color: #f7f7f4;
@@ -55,4 +60,93 @@
 
 .animate-beam {
   animation: pulseBeam 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Official Open Agentic Web reference runtime (#agent-app) styled for Porcelain Light */
+#agent-app {
+  --ns-font: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --ns-bg: #ffffff;
+  --ns-fg: #0c0f14;
+  --ns-primary: #059669;
+  --ns-accent: #047857;
+  --ns-border: #e6e6e1;
+  --ns-panelbg: #fafaf8;
+  --ns-msgbg: #f4f5f2;
+  --ns-muted: #5a6270;
+}
+
+.assistant-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+#agent-app.ns-composed-app [data-ns-slot="chat"] {
+  height: 520px;
+}
+#agent-app .ns-chat {
+  background: var(--ns-bg);
+}
+#agent-app input[type="checkbox"],
+#agent-app input[type="radio"] {
+  width: auto;
+}
+#agent-app .ns-header {
+  flex-wrap: wrap;
+}
+#agent-app .ns-settings-body label {
+  margin: 4px 0;
+  font-weight: 400;
+}
+#agent-app .ns-w-label {
+  font-family: inherit;
+}
+#agent-app .ns-widget label {
+  margin: 0;
+}
+#agent-app .ns-w-radio label,
+#agent-app .ns-w-multi label,
+#agent-app .ns-w-toggle {
+  font-weight: 400;
+}
+#agent-app .ns-w-toggle {
+  font-size: 13px;
+}
+#agent-app button {
+  margin: 0;
+}
+#agent-app .ns-w-choice {
+  color: var(--ns-fg);
+}
+#agent-app .ns-devtoggle:not(.on):hover,
+#agent-app .ns-modal-close:hover {
+  background: transparent;
+}
+#agent-app .ns-w-choice:disabled:hover {
+  background: #fafbfc;
+}
+#agent-app .ns-consent {
+  background: #fffbeb;
+}
+#agent-app .ns-msgs:has(.ns-consent-actions) > .ns-turn-status {
+  display: none;
+}
+#agent-app .ns-msg {
+  overflow-wrap: break-word;
+}
+#agent-app .ns-consent-actions {
+  flex-wrap: wrap;
+}
+#agent-app .ns-consent-actions button {
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .assistant-panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #agent-app.ns-composed-app [data-ns-slot="chat"] {
+    height: 440px;
+  }
 }

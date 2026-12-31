@@ -6,20 +6,21 @@ export interface FetchedAgentBundle {
   manifest: AgentManifest;
   networkUrl?: string;
   networkGraph?: NetworkGraph | null;
+  wellKnownKeyJwk?: JsonWebKey | null;
 }
 
 /**
- * Fetches a live Open Agentic Website's `agent-manifest.json` (trying both root
- * and `/.well-known/agent-manifest.json`) plus its primary `*.network.json` graph.
+ * Fetches a live Open Agentic Website's `agent-manifest.json` (trying both the folder
+ * root and `/.well-known/agent-manifest.json`), its primary `*.network.json` graph, and
+ * optionally its out-of-band signing key at `/.well-known/agentgate-key.json`.
  */
 export async function fetchAgentBundle(
   inputUrl: string,
   fetchImpl: typeof fetch = globalThis.fetch
 ): Promise<FetchedAgentBundle> {
   const trimmed = inputUrl.trim();
-  const normalized = /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')
-    ? trimmed
-    : `https://${trimmed}`;
+  const normalized =
+    /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') ? trimmed : `https://${trimmed}`;
 
   const base =
     normalized.startsWith('/') && typeof globalThis.location !== 'undefined'
@@ -43,6 +44,7 @@ export async function fetchAgentBundle(
     try {
       const res = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
+        credentials: 'omit',
       });
       if (!res.ok) {
         lastError = `HTTP ${res.status} fetching ${url}`;
@@ -52,14 +54,16 @@ export async function fetchAgentBundle(
       manifestUrl = url;
       break;
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
+      const msg = err instanceof Error ? err.message : String(err);
+      lastError =
+        msg.toLowerCase().includes('fetch') || msg.toLowerCase().includes('network')
+          ? `Blocked by browser CORS or unreachable (${url}). The target host must send "Access-Control-Allow-Origin: *" on agent-manifest.json (§3.3).`
+          : msg;
     }
   }
 
   if (!manifest) {
-    throw new Error(
-      `Failed to load agent-manifest.json (${lastError}). Note: remote sites must serve CORS headers for browser-native fetching.`
-    );
+    throw new Error(`Could not load agent-manifest.json: ${lastError}`);
   }
 
   let networkGraph: NetworkGraph | null = null;
@@ -70,6 +74,7 @@ export async function fetchAgentBundle(
       networkUrl = new URL(hoconPath, manifestUrl).toString();
       const netRes = await fetchImpl(networkUrl, {
         headers: { Accept: 'application/json' },
+        credentials: 'omit',
       });
       if (netRes.ok) {
         networkGraph = (await netRes.json()) as NetworkGraph;
@@ -79,11 +84,35 @@ export async function fetchAgentBundle(
     }
   }
 
+  // Optional out-of-band publisher signing key at /.well-known/agentgate-key.json
+  let wellKnownKeyJwk: JsonWebKey | null = null;
+  const origin = new URL(manifestUrl).origin;
+  try {
+    const keyRes = await fetchImpl(`${origin}/.well-known/agentgate-key.json`, {
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+    });
+    if (keyRes.ok) {
+      const keyDoc = (await keyRes.json()) as {
+        public_key_jwk?: JsonWebKey;
+        kty?: string;
+      };
+      if (keyDoc.public_key_jwk && keyDoc.public_key_jwk.kty === 'EC') {
+        wellKnownKeyJwk = keyDoc.public_key_jwk;
+      } else if (keyDoc.kty === 'EC') {
+        wellKnownKeyJwk = keyDoc as JsonWebKey;
+      }
+    }
+  } catch {
+    wellKnownKeyJwk = null;
+  }
+
   return {
     manifestUrl,
-    origin: new URL(manifestUrl).origin,
+    origin,
     manifest,
     networkUrl,
     networkGraph,
+    wellKnownKeyJwk,
   };
 }

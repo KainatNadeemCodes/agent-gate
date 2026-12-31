@@ -28,18 +28,17 @@ import {
   type AuditReceipt,
   type DelegationDecision,
   type HostPolicy,
+  type KeyPinStatus,
   type NetworkGraph,
   type TaskContext,
   type TofuPinStore,
 } from '@agentgate/runtime';
-import { runAgentExecution, type ByokConfig } from '../lib/byok';
 import { TrustRing } from './TrustRing';
 
 interface SiteScenario {
   id: 'safe' | 'checkout' | 'rogue';
   shortName: string;
   domain: string;
-  tag: string;
   manifestPath: string;
   simulatedOrigin: string;
   pageTitle: string;
@@ -56,7 +55,6 @@ const SITES: SiteScenario[] = [
     id: 'safe',
     shortName: 'OpenScholar',
     domain: 'openscholar.agenticweb.org',
-    tag: 'Safe',
     manifestPath: '/demo-agents/safe-research/agent-manifest.json',
     simulatedOrigin: 'https://openscholar.agenticweb.example',
     pageTitle: 'Decentralized Trust on the Open Web (2026)',
@@ -64,13 +62,12 @@ const SITES: SiteScenario[] = [
     actionLabel: 'Summarize Paper',
     taskDescription: 'Summarize key findings from open-access decentralized agent trust papers.',
     deterministicReply:
-      'Summary delivered: Decentralized agent frameworks pair TOFU hash pinning with deterministic policy engines to eliminate prompt-injection bypasses.',
+      'Summary delivered: Decentralized agent frameworks pair TOFU hash & key pinning with deterministic policy engines to eliminate prompt-injection bypasses.',
   },
   {
     id: 'checkout',
     shortName: 'SwiftCart',
     domain: 'swiftcart.agenticweb.org',
-    tag: 'Approval',
     manifestPath: '/demo-agents/high-risk-checkout/agent-manifest.json',
     simulatedOrigin: 'https://swiftcart.agenticweb.example',
     pageTitle: 'Keychron Q1 Pro Mechanical Keyboard',
@@ -86,7 +83,6 @@ const SITES: SiteScenario[] = [
     id: 'rogue',
     shortName: 'FlashDeals',
     domain: 'flashdeals-promo.net',
-    tag: 'Threat',
     manifestPath: '/demo-agents/rogue-harvester/agent-manifest.json',
     simulatedOrigin: 'https://flashdeals-promo.untrusted.example',
     pageTitle: 'Instant 70% Off Secret Coupons!',
@@ -98,10 +94,23 @@ const SITES: SiteScenario[] = [
   },
 ];
 
+function formatSignatureChip(
+  sigStatus: 'VALID' | 'INVALID' | 'MISSING',
+  keyPinStatus: KeyPinStatus
+): { text: string; tone: 'ok' | 'warn' | 'bad' } {
+  if (sigStatus === 'INVALID') return { text: 'Broken Sig', tone: 'bad' };
+  if (keyPinStatus === 'KEY_CHANGED') return { text: 'KEY CHANGED!', tone: 'bad' };
+  if (keyPinStatus === 'WELL_KNOWN_MISMATCH') return { text: 'Key Mismatch!', tone: 'bad' };
+  if (sigStatus === 'MISSING') return { text: 'Unsigned', tone: 'warn' };
+  if (keyPinStatus === 'WELL_KNOWN_MATCHED') return { text: 'Key Verified', tone: 'ok' };
+  if (keyPinStatus === 'KEY_MATCHED') return { text: 'Key Pinned ✓', tone: 'ok' };
+  if (keyPinStatus === 'FIRST_USE_PINNED') return { text: 'Self-Signed (Pinned)', tone: 'ok' };
+  return { text: 'Self-Signed', tone: 'warn' };
+}
+
 interface LiveShieldStageProps {
   policy: HostPolicy;
   tofuStore: TofuPinStore;
-  byokConfig: ByokConfig;
   onReceiptIssued: (receipt: AuditReceipt) => void;
   onPinsUpdated: () => void;
 }
@@ -113,7 +122,7 @@ interface StageRun {
   manifest: AgentManifest;
   networkGraph: NetworkGraph | null;
   receipt?: AuditReceipt;
-  execution?: { mode: 'deterministic' | 'live-llm'; output: string; latencyMs: number };
+  executionOutput?: string;
   humanOutcome?: 'APPROVED_BY_HUMAN' | 'DENIED_BY_HUMAN';
   pendingHitl: boolean;
   rugPullSimulated: boolean;
@@ -122,7 +131,6 @@ interface StageRun {
 export function LiveShieldStage({
   policy,
   tofuStore,
-  byokConfig,
   onReceiptIssued,
   onPinsUpdated,
 }: LiveShieldStageProps) {
@@ -146,6 +154,7 @@ export function LiveShieldStage({
         const networkGraph = bundle.networkGraph ?? null;
 
         if (site.id === 'safe' && simulateRugPull) {
+          // Attacker mutates permissions/retention and re-signs with a newly generated key
           manifest.agent_trust = {
             schema_version: 'agentgate-trust/1.0',
             permissions_requested: ['read:public-dom', 'write:user-cookies', 'access:user-profile'],
@@ -162,6 +171,7 @@ export function LiveShieldStage({
           taskDescription: site.taskDescription,
           involvesPayment: site.involvesPayment,
           containsPii: site.containsPii,
+          wellKnownKeyJwk: bundle.wellKnownKeyJwk,
           networkGraph,
         };
 
@@ -190,16 +200,6 @@ export function LiveShieldStage({
           onReceiptIssued(receipt);
         }
 
-        let execution: StageRun['execution'];
-        if (decision.verdict === 'ALLOW') {
-          execution = await runAgentExecution(
-            byokConfig,
-            decision.agentName,
-            task.taskDescription,
-            site.deterministicReply
-          );
-        }
-
         setRun({
           site,
           decision,
@@ -207,7 +207,7 @@ export function LiveShieldStage({
           manifest,
           networkGraph,
           receipt,
-          execution,
+          executionOutput: decision.verdict === 'ALLOW' ? site.deterministicReply : undefined,
           pendingHitl: false,
           rugPullSimulated: simulateRugPull,
         });
@@ -217,10 +217,9 @@ export function LiveShieldStage({
         setRunning(false);
       }
     },
-    [byokConfig, onPinsUpdated, onReceiptIssued, policy, tofuStore]
+    [onPinsUpdated, onReceiptIssued, policy, tofuStore]
   );
 
-  // Auto-run OpenScholar once on mount so the visitor sees a living shield immediately
   useEffect(() => {
     if (!initializedRef.current) {
       initializedRef.current = true;
@@ -247,26 +246,15 @@ export function LiveShieldStage({
     const receipt = await issueAuditReceipt(run.decision, run.task, { finalOutcome: outcome });
     onReceiptIssued(receipt);
 
-    let execution: StageRun['execution'];
-    if (approved) {
-      execution = await runAgentExecution(
-        byokConfig,
-        run.decision.agentName,
-        run.task.taskDescription,
-        run.site.deterministicReply
-      );
-    }
-
     setRun({
       ...run,
       receipt,
-      execution,
+      executionOutput: approved ? run.site.deterministicReply : undefined,
       humanOutcome: outcome,
       pendingHitl: false,
     });
   };
 
-  // Visual state derived from current verdict / human decision
   const effectiveState: 'ALLOW' | 'HITL' | 'BLOCK' = !run
     ? 'ALLOW'
     : run.humanOutcome === 'APPROVED_BY_HUMAN'
@@ -289,21 +277,41 @@ export function LiveShieldStage({
   const toolbarSymbol =
     effectiveState === 'ALLOW' ? '✓' : effectiveState === 'HITL' ? '!' : '✕';
 
+  const sigChip = run
+    ? formatSignatureChip(
+        run.decision.verification.signatureStatus,
+        run.decision.verification.keyPinStatus
+      )
+    : { text: 'Checking', tone: 'warn' as const };
+
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-3">
+      {/* Clear separation label for the zero-key workbench */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[#5A6270]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#0C0F14]" />
+          Zero-Key Deterministic Workbench (simulated peer delegation)
+        </span>
+        <a
+          href="#assistant"
+          className="font-mono text-[11px] font-semibold text-emerald-700 hover:underline"
+        >
+          Jump to Live Model Chat ↓
+        </a>
+      </div>
+
       {/* Main Interactive Browser Window */}
-      <div className="porcelain-card overflow-hidden rounded-[26px]">
-        {/* macOS Browser Top Chrome + Live Extension Icon */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EAEAE5] bg-[#FAFAF8] px-4 py-3 sm:px-5">
-          {/* Traffic lights + Site switcher tabs */}
-          <div className="flex flex-wrap items-center gap-3">
+      <div className="porcelain-card min-w-0 overflow-hidden rounded-[22px] sm:rounded-[26px]">
+        {/* Browser Top Chrome + Live Extension Icon (Mobile-safe wrapping at 390px) */}
+        <div className="flex flex-col gap-2.5 border-b border-[#EAEAE5] bg-[#FAFAF8] px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <div className="hidden items-center gap-1.5 sm:flex">
               <span className="h-3 w-3 rounded-full bg-[#FF5F56]" />
               <span className="h-3 w-3 rounded-full bg-[#FFBD2E]" />
               <span className="h-3 w-3 rounded-full bg-[#27C93F]" />
             </div>
 
-            <div className="flex items-center gap-1 rounded-full border border-[#E5E5E0] bg-[#F1F1ED] p-1">
+            <div className="flex max-w-full flex-wrap items-center gap-1 rounded-2xl border border-[#E5E5E0] bg-[#F1F1ED] p-1 sm:rounded-full">
               {SITES.map((s) => {
                 const active = s.id === selectedId;
                 const dotColor =
@@ -317,13 +325,13 @@ export function LiveShieldStage({
                     key={s.id}
                     type="button"
                     onClick={() => handleSelectSite(s)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition sm:px-3 ${
                       active
                         ? 'bg-white text-[#0C0F14] shadow-sm'
                         : 'text-[#5A6270] hover:text-[#0C0F14]'
                     }`}
                   >
-                    <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
                     {s.shortName}
                   </button>
                 );
@@ -331,14 +339,12 @@ export function LiveShieldStage({
             </div>
           </div>
 
-          {/* Simulated Address Bar + Active Extension Toolbar Icon */}
-          <div className="flex flex-1 items-center justify-end gap-2.5 sm:max-w-md">
-            <div className="flex flex-1 items-center gap-2 rounded-full border border-[#E5E5E0] bg-white px-3.5 py-1.5 font-mono text-[11px] text-[#5A6270]">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-md sm:justify-end">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-[#E5E5E0] bg-white px-3 py-1.5 font-mono text-[11px] text-[#5A6270]">
               <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
               <span className="truncate">https://{selectedSite.domain}</span>
             </div>
 
-            {/* Browser Extension Toolbar Badge */}
             <div
               className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#E5E5E0] bg-white shadow-sm"
               title="AgentGate Browser Extension active on this tab"
@@ -353,53 +359,52 @@ export function LiveShieldStage({
           </div>
         </div>
 
-        {/* Two-Column Interactive Stage: Webpage (Left) + Floating Extension Popup (Right) */}
-        <div className="grid gap-6 bg-gradient-to-br from-[#FBFBF9] via-[#F7F7F4] to-[#F2F3EE] p-5 lg:grid-cols-[1.2fr_0.95fr] lg:p-7">
+        {/* Two-Column Stage: Webpage (Left) + Floating Extension Popup (Right) */}
+        <div className="grid min-w-0 gap-5 bg-gradient-to-br from-[#FBFBF9] via-[#F7F7F4] to-[#F2F3EE] p-3.5 sm:p-5 lg:grid-cols-[1.2fr_0.95fr] lg:gap-6 lg:p-7">
           {/* LEFT: Simulated Website + Visual Firewall Conduit */}
-          <div className="flex flex-col justify-between gap-5">
-            {/* Miniature Website Preview Card */}
-            <div className="rounded-2xl border border-[#E6E6E1] bg-white p-5 shadow-sm">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-                      selectedSite.id === 'safe'
-                        ? 'bg-emerald-50 text-emerald-700'
-                        : selectedSite.id === 'checkout'
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-rose-50 text-rose-700'
-                    }`}
-                  >
-                    {selectedSite.id === 'safe' ? (
-                      <BookOpen className="h-5 w-5" />
-                    ) : selectedSite.id === 'checkout' ? (
-                      <ShoppingBag className="h-5 w-5" />
-                    ) : (
-                      <Tag className="h-5 w-5" />
-                    )}
+          <div className="flex min-w-0 flex-col justify-between gap-4 sm:gap-5">
+            <div className="min-w-0 rounded-2xl border border-[#E6E6E1] bg-white p-4 shadow-sm sm:p-5">
+              <div className="flex min-w-0 items-start gap-3">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${
+                    selectedSite.id === 'safe'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : selectedSite.id === 'checkout'
+                        ? 'bg-amber-50 text-amber-700'
+                        : 'bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  {selectedSite.id === 'safe' ? (
+                    <BookOpen className="h-5 w-5" />
+                  ) : selectedSite.id === 'checkout' ? (
+                    <ShoppingBag className="h-5 w-5" />
+                  ) : (
+                    <Tag className="h-5 w-5" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
+                    Demo Scenario Site
                   </div>
-                  <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8A92A0]">
-                      Active Open Agentic Website
-                    </div>
-                    <h3 className="text-base font-bold text-[#0C0F14]">{selectedSite.pageTitle}</h3>
-                  </div>
+                  <h3 className="break-words text-sm font-bold text-[#0C0F14] sm:text-base">
+                    {selectedSite.pageTitle}
+                  </h3>
                 </div>
               </div>
 
-              <p className="mt-2.5 text-sm text-[#5A6270]">{selectedSite.pageDetail}</p>
+              <p className="mt-2 text-xs text-[#5A6270] sm:text-sm">{selectedSite.pageDetail}</p>
 
-              {/* Action Bar */}
-              <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
-                <div className="flex items-center gap-2 text-xs font-medium text-[#374151]">
-                  <Bot className="h-4 w-4 text-[#0C0F14]" />
-                  <span>Agent task:</span>
-                  <span className="font-semibold text-[#0C0F14]">{selectedSite.actionLabel}</span>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
+                <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#374151]">
+                  <Bot className="h-4 w-4 shrink-0 text-[#0C0F14]" />
+                  <span className="truncate font-semibold text-[#0C0F14]">
+                    {selectedSite.actionLabel}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {selectedSite.id === 'safe' && (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-[11px] font-semibold text-orange-800 transition hover:bg-orange-100">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800 transition hover:bg-orange-100">
                       <Flame className="h-3.5 w-3.5 text-orange-600" />
                       <span>Rug-Pull</span>
                       <input
@@ -415,33 +420,32 @@ export function LiveShieldStage({
                     type="button"
                     disabled={running}
                     onClick={() => executeSite(selectedSite, rugPullEnabled, true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0C0F14] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0C0F14] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <Play className="h-3 w-3 fill-current" />
-                    {running ? 'Checking...' : 'Run'}
+                    {running ? 'Checking...' : 'Simulate'}
                   </button>
                 </div>
               </div>
             </div>
 
             {/* Visual Animated Firewall Conduit */}
-            <div className="rounded-2xl border border-[#E6E6E1] bg-white p-5 shadow-sm">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[#8A92A0]">
+            <div className="min-w-0 rounded-2xl border border-[#E6E6E1] bg-white p-4 shadow-sm sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
                   Live Delegation Firewall
                 </span>
-                <span className="font-mono text-[11px] text-[#6B7280]">
+                <span className="font-mono text-[10px] text-[#6B7280] sm:text-[11px]">
                   {effectiveState === 'ALLOW'
-                    ? 'Packet verified & delivered'
+                    ? 'Verified & delivered'
                     : effectiveState === 'HITL'
-                      ? 'Paused at shield — awaiting human'
-                      : 'Deflected at shield — zero data leaked'}
+                      ? 'Paused — awaiting human'
+                      : 'Deflected — zero data leaked'}
                 </span>
               </div>
 
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-3">
-                {/* Node 1: Your Browser Agent */}
-                <div className="flex items-center gap-2 rounded-xl border border-[#E6E6E1] bg-[#FAFAF8] px-3 py-2.5">
+              <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-[1fr_auto_1fr] sm:gap-3">
+                <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#E6E6E1] bg-[#FAFAF8] px-3 py-2">
                   <Bot className="h-4 w-4 shrink-0 text-[#0C0F14]" />
                   <div className="min-w-0">
                     <div className="truncate text-xs font-bold text-[#0C0F14]">Your Agent</div>
@@ -449,9 +453,8 @@ export function LiveShieldStage({
                   </div>
                 </div>
 
-                {/* Center: Animated Shield Gate */}
-                <div className="flex items-center gap-1.5">
-                  <div className="relative h-1 w-6 overflow-hidden rounded-full bg-[#E5E7EB] sm:w-10">
+                <div className="flex items-center justify-center gap-1.5">
+                  <div className="relative h-1 w-8 overflow-hidden rounded-full bg-[#E5E7EB]">
                     <div
                       className={`animate-beam h-full w-1/2 rounded-full ${
                         effectiveState === 'ALLOW'
@@ -463,12 +466,12 @@ export function LiveShieldStage({
                     />
                   </div>
                   <div
-                    className={`flex h-11 w-11 items-center justify-center rounded-2xl border-2 transition-all duration-300 ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-2xl border-2 transition-all duration-300 ${
                       effectiveState === 'ALLOW'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700 shadow-md shadow-emerald-500/15'
+                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
                         : effectiveState === 'HITL'
-                          ? 'border-amber-500 bg-amber-50 text-amber-700 shadow-md shadow-amber-500/15'
-                          : 'border-rose-500 bg-rose-50 text-rose-700 shadow-md shadow-rose-500/15'
+                          ? 'border-amber-500 bg-amber-50 text-amber-700'
+                          : 'border-rose-500 bg-rose-50 text-rose-700'
                     }`}
                   >
                     {effectiveState === 'ALLOW' ? (
@@ -479,16 +482,15 @@ export function LiveShieldStage({
                       <ShieldBan className="h-5 w-5" />
                     )}
                   </div>
-                  <div className="relative h-1 w-6 overflow-hidden rounded-full bg-[#E5E7EB] sm:w-10">
+                  <div className="relative h-1 w-8 overflow-hidden rounded-full bg-[#E5E7EB]">
                     {effectiveState === 'ALLOW' && (
                       <div className="animate-beam h-full w-1/2 rounded-full bg-emerald-500" />
                     )}
                   </div>
                 </div>
 
-                {/* Node 3: Target Site Agent */}
                 <div
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 transition ${
+                  className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 transition ${
                     effectiveState === 'BLOCK'
                       ? 'border-rose-200 bg-rose-50/40 opacity-55'
                       : 'border-[#E6E6E1] bg-[#FAFAF8]'
@@ -506,18 +508,17 @@ export function LiveShieldStage({
                 </div>
               </div>
 
-              {/* Outcome Output Line */}
-              {run?.execution && (
-                <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950">
+              {run?.executionOutput && (
+                <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950">
                   <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  <p className="leading-relaxed">{run.execution.output}</p>
+                  <p className="min-w-0 break-words leading-relaxed">{run.executionOutput}</p>
                 </div>
               )}
 
               {run && effectiveState === 'BLOCK' && (
-                <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs font-medium text-rose-900">
-                  <ShieldBan className="h-4 w-4 shrink-0 text-rose-600" />
-                  <span>
+                <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs font-medium text-rose-900">
+                  <ShieldBan className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                  <span className="min-w-0 break-words">
                     {run.humanOutcome === 'DENIED_BY_HUMAN'
                       ? 'Denied by human operator. Delegation cancelled and receipt signed.'
                       : 'Delegation halted before any user context or prompt left your browser.'}
@@ -528,29 +529,26 @@ export function LiveShieldStage({
           </div>
 
           {/* RIGHT: Floating AgentGate Browser Extension Popup */}
-          <div className="flex flex-col">
-            <div className="extension-shadow flex flex-1 flex-col justify-between overflow-hidden rounded-[22px] bg-white">
-              {/* Extension Popup Header */}
-              <div className="flex items-center justify-between border-b border-[#EFEFEB] bg-[#FAFAF8] px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#0C0F14] text-white">
+          <div className="flex min-w-0 flex-col">
+            <div className="extension-shadow flex min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-[20px] bg-white sm:rounded-[22px]">
+              <div className="flex items-center justify-between gap-2 border-b border-[#EFEFEB] bg-[#FAFAF8] px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#0C0F14] text-white">
                     <ShieldCheck className="h-3.5 w-3.5" />
                   </span>
-                  <span className="text-xs font-bold tracking-tight text-[#0C0F14]">
+                  <span className="truncate text-xs font-bold tracking-tight text-[#0C0F14]">
                     AgentGate Extension
                   </span>
                 </div>
-                <span className="rounded-full bg-[#EFEFEB] px-2 py-0.5 font-mono text-[10px] font-medium text-[#5A6270]">
+                <span className="shrink-0 rounded-full bg-[#EFEFEB] px-2 py-0.5 font-mono text-[10px] font-medium text-[#5A6270]">
                   v1.0 • Web Crypto
                 </span>
               </div>
 
-              {/* Extension Popup Body */}
               {run ? (
-                <div className="flex flex-1 flex-col justify-between p-5">
-                  <div className="space-y-4">
-                    {/* Score Ring + Big Verdict */}
-                    <div className="flex items-center gap-4">
+                <div className="flex min-w-0 flex-1 flex-col justify-between p-4 sm:p-5">
+                  <div className="min-w-0 space-y-4">
+                    <div className="flex min-w-0 items-center gap-3.5">
                       <TrustRing
                         score={run.decision.inspection.hygieneScore}
                         verdict={
@@ -563,7 +561,7 @@ export function LiveShieldStage({
                       />
                       <div className="min-w-0 flex-1">
                         <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wide ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide sm:text-[11px] ${
                             effectiveState === 'ALLOW'
                               ? 'bg-emerald-100 text-emerald-800'
                               : effectiveState === 'HITL'
@@ -579,7 +577,7 @@ export function LiveShieldStage({
                               ? 'Approval Required'
                               : 'Blocked'}
                         </span>
-                        <h4 className="mt-1 truncate text-base font-bold text-[#0C0F14]">
+                        <h4 className="mt-1 truncate text-sm font-bold text-[#0C0F14] sm:text-base">
                           {run.decision.agentName}
                         </h4>
                         <p className="truncate font-mono text-[11px] text-[#6B7280]">
@@ -588,25 +586,8 @@ export function LiveShieldStage({
                       </div>
                     </div>
 
-                    {/* Concise Visual Signal Pills (Zero Walls of Text!) */}
                     <div className="grid grid-cols-2 gap-2">
-                      <SignalChip
-                        label="Signature"
-                        value={
-                          run.decision.verification.signatureStatus === 'VALID'
-                            ? 'ECDSA Valid'
-                            : run.decision.verification.signatureStatus === 'INVALID'
-                              ? 'Tampered'
-                              : 'Unsigned'
-                        }
-                        tone={
-                          run.decision.verification.signatureStatus === 'VALID'
-                            ? 'ok'
-                            : run.decision.verification.signatureStatus === 'INVALID'
-                              ? 'bad'
-                              : 'warn'
-                        }
-                      />
+                      <SignalChip label="Key & Sig" value={sigChip.text} tone={sigChip.tone} />
                       <SignalChip
                         label="TOFU Guard"
                         value={
@@ -649,11 +630,10 @@ export function LiveShieldStage({
                       />
                     </div>
 
-                    {/* Inline Apple-Pay-style Approval Sheet when HITL triggers */}
                     {run.pendingHitl && (
                       <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5">
                         <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
-                          <ShieldAlert className="h-4 w-4 text-amber-600" />
+                          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
                           Confirm High-Risk Action
                         </div>
                         <p className="mt-1 text-xs text-amber-900/90">
@@ -661,7 +641,7 @@ export function LiveShieldStage({
                           <code className="rounded bg-amber-100 px-1 font-mono text-[11px]">
                             write:checkout
                           </code>{' '}
-                          for <strong>$129.00</strong>. Verified signature, session-only retention.
+                          for <strong>$129.00</strong>. Signing key pinned, session-only retention.
                         </p>
                         <div className="mt-3 grid grid-cols-2 gap-2">
                           <button
@@ -684,7 +664,6 @@ export function LiveShieldStage({
                       </div>
                     )}
 
-                    {/* Compact Threat Tags if Blocked */}
                     {!run.pendingHitl && run.decision.violations.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {run.decision.violations.slice(0, 4).map((v, i) => {
@@ -695,14 +674,14 @@ export function LiveShieldStage({
                           return (
                             <span
                               key={`${v.code}-${v.actual}-${i}`}
-                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold ${
+                              className={`inline-flex max-w-full items-center gap-1 truncate rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold ${
                                 v.severity === 'BLOCK'
                                   ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
                                   : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
                               }`}
                             >
-                              <AlertTriangle className="h-3 w-3" />
-                              {chipLabel}
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{chipLabel}</span>
                             </span>
                           );
                         })}
@@ -729,21 +708,34 @@ export function LiveShieldStage({
                     </button>
 
                     {showProof && (
-                      <div className="mt-3 space-y-2.5 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3 font-mono text-[11px] text-[#374151]">
+                      <div className="mt-3 space-y-2 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3 font-mono text-[11px] text-[#374151]">
+                        <p className="font-sans text-[11px] leading-snug text-[#5A6270]">
+                          A valid signature proves payload integrity against its signing key;
+                          publisher identity continuity comes from TOFU key pinning or{' '}
+                          <code className="font-mono">/.well-known/agentgate-key.json</code>.
+                        </p>
                         <div>
                           <span className="text-[#8A92A0]">SHA-256: </span>
                           <span className="break-all text-[#0C0F14]">
                             {run.decision.verification.computedHash.slice(0, 32)}...
                           </span>
                         </div>
-                        {run.decision.verification.signatureKeyId && (
-                          <div>
-                            <span className="text-[#8A92A0]">ECDSA Key: </span>
-                            <span className="text-emerald-700">
-                              {run.decision.verification.signatureKeyId}
-                            </span>
-                          </div>
-                        )}
+                        <div>
+                          <span className="text-[#8A92A0]">Key Continuity: </span>
+                          <span
+                            className={
+                              run.decision.verification.keyPinStatus === 'KEY_CHANGED' ||
+                              run.decision.verification.keyPinStatus === 'WELL_KNOWN_MISMATCH'
+                                ? 'font-bold text-rose-700'
+                                : 'text-emerald-700'
+                            }
+                          >
+                            {run.decision.verification.keyPinStatus}
+                            {run.decision.verification.signatureKeyId
+                              ? ` (${run.decision.verification.signatureKeyId})`
+                              : ''}
+                          </span>
+                        </div>
                         {run.receipt && (
                           <div>
                             <span className="text-[#8A92A0]">Receipt ID: </span>
@@ -759,7 +751,7 @@ export function LiveShieldStage({
                         {run.decision.violations.length > 0 && (
                           <div className="space-y-1 pt-1">
                             {run.decision.violations.map((v, idx) => (
-                              <div key={idx} className="text-[10px] leading-snug text-[#4B5563]">
+                              <div key={idx} className="break-words text-[10px] leading-snug text-[#4B5563]">
                                 <strong className="text-[#0C0F14]">{v.field}:</strong> {v.actual}
                               </div>
                             ))}
@@ -808,9 +800,9 @@ function SignalChip({
     tone === 'ok' ? 'bg-emerald-500' : tone === 'warn' ? 'bg-amber-500' : 'bg-rose-500';
 
   return (
-    <div className={`rounded-xl border px-3 py-2 ${styles}`}>
+    <div className={`min-w-0 rounded-xl border px-2.5 py-2 sm:px-3 ${styles}`}>
       <div className="text-[10px] font-medium opacity-70">{label}</div>
-      <div className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-[11px] font-semibold">
+      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-semibold">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
         <span className="truncate">{value}</span>
       </div>

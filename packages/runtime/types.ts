@@ -3,6 +3,15 @@ export type RiskTier = 'low' | 'medium' | 'high';
 export type PolicyVerdict = 'ALLOW' | 'REQUIRE_HUMAN_APPROVAL' | 'BLOCK';
 export type LintSeverity = 'error' | 'warning' | 'info';
 
+export type KeyPinStatus =
+  | 'UNCHECKED'
+  | 'UNSIGNED'
+  | 'FIRST_USE_PINNED'
+  | 'KEY_MATCHED'
+  | 'KEY_CHANGED'
+  | 'WELL_KNOWN_MATCHED'
+  | 'WELL_KNOWN_MISMATCH';
+
 export interface ManifestSignature {
   algorithm: 'ECDSA-P256-SHA256';
   key_id: string;
@@ -51,14 +60,21 @@ export interface AgentManifest {
     base_url?: string;
     mock?: boolean;
     byok_router?: string;
+    publisher_funded?: boolean;
     default_model?: string;
   };
   allowed_peers?: string[];
   peer_policy?: {
-    mode?: 'consent' | 'strict' | 'open';
+    mode?: 'consent' | 'strict' | 'open' | 'closed';
     allow_origins?: string[];
     deny_origins?: string[];
     note?: string;
+  };
+  actions?: {
+    version?: number;
+    module?: string;
+    bridge?: string;
+    agentTools?: string[];
   };
   agent_mcp?: {
     protocol?: string;
@@ -77,6 +93,11 @@ export interface NetworkToolSpec {
   description?: string;
   instructions?: string;
   tools?: string[];
+  toolbox?: string;
+  function?: {
+    description?: string;
+    parameters?: Record<string, unknown>;
+  };
   input_schema?: Record<string, unknown>;
 }
 
@@ -104,6 +125,7 @@ export interface HostPolicy {
   requireSignature: boolean;
   requireTrustBlock: boolean;
   blockOnRugPull: boolean;
+  blockOnKeyChange: boolean;
   blockOnPromptInjection: boolean;
   blockOnDeceptiveRisk: boolean;
   allowedOrigins: string[];
@@ -115,6 +137,8 @@ export interface TofuPinRecord {
   manifestHash: string;
   permissions: string[];
   dataRetention: DataRetentionTier | 'undeclared';
+  signingKeyId?: string;
+  signingPublicKeyJwk?: JsonWebKey;
   firstSeenAt: string;
   lastSeenAt: string;
 }
@@ -127,9 +151,12 @@ export type TofuStatus =
 
 export interface TofuCheckResult {
   status: TofuStatus;
+  keyPinStatus: KeyPinStatus;
   origin: string;
   currentHash: string;
   previousHash?: string;
+  currentKeyId?: string;
+  previousKeyId?: string;
   addedPermissions: string[];
   removedPermissions: string[];
   retentionChanged?: {
@@ -157,6 +184,9 @@ export interface VerificationResult {
   hashMatchesExpected: boolean | null;
   signatureStatus: 'VALID' | 'INVALID' | 'MISSING';
   signatureKeyId?: string;
+  keyPinStatus: KeyPinStatus;
+  previousKeyId?: string;
+  wellKnownKeyUsed: boolean;
   tofu: TofuCheckResult;
 }
 
@@ -201,6 +231,7 @@ export interface TaskContext {
   containsPii?: boolean;
   involvesPayment?: boolean;
   expectedHash?: string;
+  wellKnownKeyJwk?: JsonWebKey | null;
   networkGraph?: NetworkGraph | null;
 }
 

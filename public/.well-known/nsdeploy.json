@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "agentgate_auditor",
+      "front_man": "trust_auditor_front",
+      "aliases": [
+        "agentgate_auditor",
+        "trust_auditor_front"
+      ],
+      "url": "agentgate_auditor"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}
