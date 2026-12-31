@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "description": "AgentGate Trust Auditor multi-agent graph for deterministic manifest inspection and delegation governance.",
+    "spec_profile": "worldwide-agentic-web-mvp-0.3"
+  },
+  "llm_config": {
+    "model_name": "alibaba/qwen3.8-flash"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "trust_auditor_front",
+      "role": "front_man",
+      "description": "Primary coordinator that audits external agent manifests, explains policy diffs, and assists developers in signing manifests.",
+      "instructions": "You are the AgentGate Trust Auditor. Inspect remote Open Agentic Web manifests deterministically using AgentGate's Web Crypto runtime, highlight privacy or capability mismatches, and never bypass host user policy checks.",
+      "tools": [
+        "verify_manifest_integrity",
+        "evaluate_delegation_policy",
+        "issue_audit_receipt"
+      ]
+    },
+    {
+      "name": "verify_manifest_integrity",
+      "description": "Validates WWAW MVP 0.3 schema fields, HTTPS origin, canonical SHA-256 digest, ECDSA P-256 signature, and TOFU rug-pull pin history.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "manifest_url": { "type": "string", "format": "uri" },
+          "expected_sha256": { "type": "string" }
+        },
+        "required": ["manifest_url"]
+      }
+    },
+    {
+      "name": "evaluate_delegation_policy",
+      "description": "Compares a host user's privacy and risk policy against a target agent's declared claims and static tool graph.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "target_origin": { "type": "string", "format": "uri" },
+          "task_description": { "type": "string" }
+        },
+        "required": ["target_origin", "task_description"]
+      }
+    },
+    {
+      "name": "issue_audit_receipt",
+      "description": "Generates a signed, tamper-evident JSON audit receipt stored locally in the visitor's browser.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "verdict": { "type": "string", "enum": ["ALLOW", "REQUIRE_HUMAN_APPROVAL", "BLOCK"] }
+        },
+        "required": ["verdict"]
+      }
+    }
+  ]
+}

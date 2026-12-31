@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background-color: #f7f7f4;
+    background-image:
+      radial-gradient(rgba(12, 15, 20, 0.055) 1px, transparent 1px),
+      radial-gradient(circle at 50% -10%, rgba(16, 185, 129, 0.09), transparent 55%);
+    background-size: 24px 24px, 100% 100%;
+    background-position: 0 0, 0 0;
+    color: #0c0f14;
+    min-height: 100vh;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .font-serif-editorial {
+    font-family: 'Instrument Serif', Georgia, serif;
+  }
+}
+
+.porcelain-card {
+  background: #ffffff;
+  border: 1px solid #e6e6e1;
+  box-shadow:
+    0 1px 2px rgba(12, 15, 20, 0.03),
+    0 14px 36px -16px rgba(12, 15, 20, 0.08);
+}
+
+.extension-shadow {
+  box-shadow:
+    0 0 0 1px rgba(12, 15, 20, 0.08),
+    0 20px 44px -12px rgba(12, 15, 20, 0.16),
+    0 4px 12px -2px rgba(12, 15, 20, 0.06);
+}
+
+@keyframes pulseBeam {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+}
+
+.animate-beam {
+  animation: pulseBeam 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}

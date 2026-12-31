@@ -1,0 +1,39 @@
+{
+  "metadata": {
+    "description": "SwiftCart verified checkout concierge network.",
+    "spec_profile": "worldwide-agentic-web-mvp-0.3"
+  },
+  "max_steps": 8,
+  "tools": [
+    {
+      "name": "checkout_front",
+      "role": "front_man",
+      "description": "Guides the visitor through cart review and confirmed checkout.",
+      "instructions": "Review cart totals and shipping address. Always pause for browser-level human approval before calling execute_checkout.",
+      "tools": ["calculate_shipping", "execute_checkout"]
+    },
+    {
+      "name": "calculate_shipping",
+      "description": "Estimates shipping cost and delivery date.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "postal_code": { "type": "string" }
+        },
+        "required": ["postal_code"]
+      }
+    },
+    {
+      "name": "execute_checkout",
+      "description": "Submits the final payment and order payload after explicit user consent.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "cart_id": { "type": "string" },
+          "total_usd": { "type": "number" }
+        },
+        "required": ["cart_id", "total_usd"]
+      }
+    }
+  ]
+}

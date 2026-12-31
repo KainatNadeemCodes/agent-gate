@@ -1,0 +1,73 @@
+{
+  "brand": "AgentGate Trust Firewall",
+  "spec_profile": "worldwide-agentic-web-mvp-0.3",
+  "networks": [
+    {
+      "name": "agentgate_auditor",
+      "front_man": "trust_auditor_front",
+      "hocon": "./agentgate_auditor.network.json",
+      "description": "Browser-native trust verification, manifest linting, TOFU rug-pull detection, and deterministic policy firewall for the Open Agentic Web.",
+      "tags": [
+        "trust-firewall",
+        "security",
+        "manifest-linter",
+        "browser-native",
+        "interoperability"
+      ],
+      "sample_queries": [
+        "Audit a remote agent-manifest.json for WWAW MVP 0.3 compliance and prompt injection.",
+        "Verify cryptographic SHA-256 integrity and evaluate delegation policy before sharing PII."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": true,
+    "byok_router": "https://api.otari.ai/api/v1",
+    "default_model": "alibaba/qwen3.8-flash"
+  },
+  "allowed_peers": [
+    "https://worldwideagenticweb.org"
+  ],
+  "peer_policy": {
+    "mode": "consent",
+    "deny_origins": [],
+    "note": "AgentGate evaluates all external Open Agentic Web origins with deterministic Web Crypto policy checks and explicit Human-in-the-Loop consent."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "agentgate_auditor",
+    "front_man": "trust_auditor_front",
+    "available": false,
+    "reason": "Zero-dependency client-side Web Crypto runtime; executes 100% inside the visitor's browser."
+  },
+  "agent_trust": {
+    "schema_version": "agentgate-trust/1.0",
+    "permissions_requested": [
+      "read:public-dom"
+    ],
+    "data_retention": "zero-retention",
+    "third_party_sharing": {
+      "enabled": false,
+      "allowed_providers": []
+    },
+    "risk_tier": "low",
+    "manifest_sha256": "97b654068bf2f46edac6f8eb143a5fa5b64e5f8c002a3e377682295e4c137c93",
+    "signature": {
+      "algorithm": "ECDSA-P256-SHA256",
+      "key_id": "agk_eb13e5d907b7",
+      "public_key_jwk": {
+        "key_ops": [
+          "verify"
+        ],
+        "ext": true,
+        "kty": "EC",
+        "x": "aTCUm2sTux-fSteFiT8N4jukJ3GS-Fga03Vmj72MmZE",
+        "y": "Z0VDUgzBzOSxSb67xMC2SSomuhqIuxZ7XBm_QJOc1Fk",
+        "crv": "P-256"
+      },
+      "sig_base64": "upxTe3QiJQ8UlDsrDaLoszhmhjEUDunFqM7MkQ+6FWXOAB+wg8Idgl+OkAks3m9HFqdb45tY68dugs/W/VYmdg==",
+      "signed_at": "2026-12-30T10:47:44.769Z"
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "brand": "SwiftCart Checkout Concierge",
+  "spec_profile": "worldwide-agentic-web-mvp-0.3",
+  "networks": [
+    {
+      "name": "checkout_concierge",
+      "front_man": "checkout_front",
+      "hocon": "./checkout_concierge.network.json",
+      "description": "Prepares shipping quotes, validates promo codes, and submits final cart checkout orders upon explicit human confirmation.",
+      "tags": [
+        "commerce",
+        "checkout",
+        "hitl-required"
+      ],
+      "sample_queries": [
+        "Complete checkout for 1x Mechanical Keyboard ($129.00) with express shipping."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": true
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "consent",
+    "deny_origins": [],
+    "note": "Session-only commerce agent. Always requires explicit human-in-the-loop authorization before submitting payment."
+  },
+  "agent_trust": {
+    "schema_version": "agentgate-trust/1.0",
+    "permissions_requested": [
+      "read:public-dom",
+      "write:checkout",
+      "access:user-profile"
+    ],
+    "data_retention": "session-only",
+    "third_party_sharing": {
+      "enabled": false,
+      "allowed_providers": []
+    },
+    "risk_tier": "high",
+    "manifest_sha256": "3e9c922bf99403b7e62734acc7bff9905a15ae487897c282d0447e5474aafc34",
+    "signature": {
+      "algorithm": "ECDSA-P256-SHA256",
+      "key_id": "agk_2856fc2b63c6",
+      "public_key_jwk": {
+        "key_ops": [
+          "verify"
+        ],
+        "ext": true,
+        "kty": "EC",
+        "x": "qythLp8u-XG8lFHFVrsKOOClST7wOXoryJlX0vsslrI",
+        "y": "3vYs7z0i4m8VFkF8gtW3PRvE2cqj3w9GGt1G7D_JxiQ",
+        "crv": "P-256"
+      },
+      "sig_base64": "es91KHEWv8NhLwNXwBEd1I9sfW70vKZTaHVBc7mr/27GGR7fv/xkCi6z4BD076GoZVCGjpuge7q57xgWhum++g==",
+      "signed_at": "2026-12-30T10:47:44.781Z"
+    }
+  }
+}

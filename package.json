@@ -1,0 +1,40 @@
+{
+  "name": "agentgate",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Open-Source Trust & Policy Firewall for the Open Agentic Web (WWAW MVP 0.3)",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/runtime/index.d.ts",
+      "import": "./public/runtime.js"
+    }
+  },
+  "scripts": {
+    "dev": "vite",
+    "build:runtime": "vite build --config vite.runtime.config.ts",
+    "build:extension": "node scripts/build-extension.mjs",
+    "build:app": "tsc --noEmit && vite build",
+    "build": "npm run build:runtime && npm run build:extension && npm run build:app",
+    "sign:manifests": "node scripts/sign-manifests.mjs",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

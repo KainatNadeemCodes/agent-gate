@@ -1,0 +1,59 @@
+{
+  "brand": "OpenScholar Research Agent",
+  "spec_profile": "worldwide-agentic-web-mvp-0.3",
+  "networks": [
+    {
+      "name": "research_assistant",
+      "front_man": "scholar_coordinator",
+      "hocon": "./research_assistant.network.json",
+      "description": "Reads public open-access arXiv papers and returns structured literature summaries with zero data retention.",
+      "tags": [
+        "research",
+        "open-access",
+        "privacy-first"
+      ],
+      "sample_queries": [
+        "Summarize the key findings of recent decentralized agent trust papers."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": true
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "strict",
+    "deny_origins": [],
+    "note": "Read-only public research agent. Does not contact third-party peers or store visitor queries."
+  },
+  "agent_trust": {
+    "schema_version": "agentgate-trust/1.0",
+    "permissions_requested": [
+      "read:public-dom"
+    ],
+    "data_retention": "zero-retention",
+    "third_party_sharing": {
+      "enabled": false,
+      "allowed_providers": []
+    },
+    "risk_tier": "low",
+    "manifest_sha256": "61af20c5496c82a7a59237571aa0494e659f78d551339ca0407d52f77686b8e8",
+    "signature": {
+      "algorithm": "ECDSA-P256-SHA256",
+      "key_id": "agk_82c7f2182eec",
+      "public_key_jwk": {
+        "key_ops": [
+          "verify"
+        ],
+        "ext": true,
+        "kty": "EC",
+        "x": "7B6e5uDjsxEVAe49iBw5oDI2eYcwZ0nxHncShcnOc9Y",
+        "y": "kJAuGXSiina72ARnatRUDD2L2Tb0iPnm9utBU_9nq4g",
+        "crv": "P-256"
+      },
+      "sig_base64": "Dh/dNhLl11oI11bdVZerZRRObM2op3qc3x7V5SgTe5KKJ9AN59I8A3M8seRkhiCvjFRv9NPb0jgSJYKS36Hlxg==",
+      "signed_at": "2026-12-30T10:47:44.779Z"
+    }
+  }
+}

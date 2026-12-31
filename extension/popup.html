@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AgentGate Trust Shield</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="logo-dot">🛡</span>
+          <span class="brand-name">AgentGate</span>
+        </div>
+        <span class="version-pill">WWAW MVP 0.3</span>
+      </header>
+
+      <main id="content" class="body">
+        <div class="loading">Scanning current site for agent-manifest.json...</div>
+      </main>
+
+      <footer class="footer">
+        <button id="rescanBtn" class="btn-ghost">Re-Scan Tab</button>
+        <button id="clearPinsBtn" class="btn-ghost danger">Reset TOFU Pins</button>
+      </footer>
+    </div>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

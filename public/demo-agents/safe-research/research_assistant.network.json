@@ -1,0 +1,38 @@
+{
+  "metadata": {
+    "description": "OpenScholar read-only research summarization graph.",
+    "spec_profile": "worldwide-agentic-web-mvp-0.3"
+  },
+  "max_steps": 6,
+  "tools": [
+    {
+      "name": "scholar_coordinator",
+      "role": "front_man",
+      "description": "Coordinates literature lookup and citation formatting.",
+      "instructions": "Search open-access abstracts and summarize accurately with citations. Never request personal user data.",
+      "tools": ["search_open_abstracts", "format_citations"]
+    },
+    {
+      "name": "search_open_abstracts",
+      "description": "Queries public open-access paper metadata.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "topic": { "type": "string" }
+        },
+        "required": ["topic"]
+      }
+    },
+    {
+      "name": "format_citations",
+      "description": "Formats BibTeX and APA citations locally.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "paper_ids": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["paper_ids"]
+      }
+    }
+  ]
+}
