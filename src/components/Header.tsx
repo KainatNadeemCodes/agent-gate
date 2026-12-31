@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import { ShieldCheck, SlidersHorizontal, Chrome } from 'lucide-react';
+import { SPRING_BADGE } from '../lib/motion';
 
 export type ActiveTab = 'shield' | 'auditor' | 'receipts' | 'install';
 
@@ -17,6 +20,15 @@ export function Header({
   pinCount,
   onOpenPolicy,
 }: HeaderProps) {
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
   const tabs: Array<{ id: ActiveTab; label: string; count?: number }> = [
     { id: 'shield', label: 'Live Shield' },
     { id: 'auditor', label: 'Audit URL' },
@@ -25,16 +37,22 @@ export function Header({
   ];
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[#E6E6E1]/90 bg-[#F7F7F4]/85 backdrop-blur-xl">
+    <header
+      className={`sticky top-0 z-30 transition-[background-color,border-color,box-shadow] duration-200 ${
+        scrolled
+          ? 'border-b border-[#E4E4DE] bg-[#F7F7F4]/82 shadow-[0_8px_24px_-18px_rgba(12,15,20,0.22)] backdrop-blur-xl'
+          : 'border-b border-transparent bg-transparent'
+      }`}
+    >
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:gap-3 sm:px-6 sm:py-3">
         {/* Brand */}
         <button
           type="button"
           onClick={() => onSelectTab('shield')}
-          className="flex items-center gap-2 text-left"
+          className="flex items-center gap-2 rounded-xl text-left"
         >
           <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#0C0F14] text-white shadow-sm sm:h-9 sm:w-9">
-            <ShieldCheck className="h-4 w-4" />
+            <ShieldCheck className="h-4 w-4 text-emerald-400" />
           </span>
           <div className="flex items-center gap-1.5">
             <span className="text-[15px] font-extrabold tracking-tight text-[#0C0F14]">
@@ -46,12 +64,12 @@ export function Header({
           </div>
         </button>
 
-        {/* Right Utilities (ordered neatly on mobile next to brand, right on desktop) */}
+        {/* Right Utilities */}
         <div className="flex items-center gap-1.5 sm:order-3 sm:gap-2">
           <button
             type="button"
             onClick={onOpenPolicy}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#0C0F14] transition hover:border-[#C8C8C0]"
+            className="ag-btn inline-flex items-center gap-1.5 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#0C0F14] hover:border-[#0C0F14]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-[#5A6270]" />
             <span>Policy</span>
@@ -65,14 +83,14 @@ export function Header({
           <button
             type="button"
             onClick={() => onSelectTab('install')}
-            className="hidden items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 sm:inline-flex"
+            className="ag-btn hidden items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 sm:inline-flex"
           >
             <Chrome className="h-3.5 w-3.5" />
             <span>Add to Browser</span>
           </button>
         </div>
 
-        {/* Centered Pill Navigation (full-width clean wrap on 390px mobile) */}
+        {/* Centered Pill Navigation with sliding active-tab indicator */}
         <nav
           aria-label="Primary"
           className="order-3 flex w-full flex-wrap items-center justify-center gap-1 rounded-2xl border border-[#E5E5E0] bg-white/90 p-1 shadow-2xs sm:order-2 sm:w-auto sm:rounded-full"
@@ -84,16 +102,21 @@ export function Header({
                 key={tab.id}
                 type="button"
                 onClick={() => onSelectTab(tab.id)}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3.5 sm:text-xs ${
-                  active
-                    ? 'bg-[#0C0F14] text-white shadow-2xs'
-                    : 'text-[#5A6270] hover:text-[#0C0F14]'
+                className={`relative inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold transition-colors sm:gap-1.5 sm:px-3.5 sm:text-xs ${
+                  active ? 'text-white' : 'text-[#5A6270] hover:text-[#0C0F14]'
                 }`}
               >
-                {tab.label}
+                {active && (
+                  <motion.span
+                    layoutId="header-active-tab-pill"
+                    transition={SPRING_BADGE}
+                    className="absolute inset-0 rounded-full bg-[#0C0F14] shadow-xs"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
                 {typeof tab.count === 'number' && tab.count > 0 && (
                   <span
-                    className={`rounded-full px-1.5 font-mono text-[10px] ${
+                    className={`relative z-10 rounded-full px-1.5 font-mono text-[10px] ${
                       active ? 'bg-white/20 text-white' : 'bg-[#F1F1ED] text-[#0C0F14]'
                     }`}
                   >

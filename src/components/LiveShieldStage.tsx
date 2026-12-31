@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ShieldCheck,
   ShieldAlert,
@@ -18,6 +19,8 @@ import {
   BookOpen,
   ShoppingBag,
   Tag,
+  Loader2,
+  ArrowRightLeft,
 } from 'lucide-react';
 import {
   evaluateDelegation,
@@ -34,6 +37,15 @@ import {
   type TofuPinStore,
 } from '@agentgate/runtime';
 import { TrustRing } from './TrustRing';
+import {
+  SPRING_BADGE,
+  TRANSITION_ENTER,
+  TRANSITION_STATE,
+  blockShakeKeyframes,
+  prefersReducedMotion,
+  verdictSpringVariants,
+} from '../lib/motion';
+import { useToast } from './Toast';
 
 interface SiteScenario {
   id: 'safe' | 'checkout' | 'rogue';
@@ -97,15 +109,190 @@ const SITES: SiteScenario[] = [
 function formatSignatureChip(
   sigStatus: 'VALID' | 'INVALID' | 'MISSING',
   keyPinStatus: KeyPinStatus
-): { text: string; tone: 'ok' | 'warn' | 'bad' } {
-  if (sigStatus === 'INVALID') return { text: 'Broken Sig', tone: 'bad' };
-  if (keyPinStatus === 'KEY_CHANGED') return { text: 'KEY CHANGED!', tone: 'bad' };
-  if (keyPinStatus === 'WELL_KNOWN_MISMATCH') return { text: 'Key Mismatch!', tone: 'bad' };
-  if (sigStatus === 'MISSING') return { text: 'Unsigned', tone: 'warn' };
-  if (keyPinStatus === 'WELL_KNOWN_MATCHED') return { text: 'Key Verified', tone: 'ok' };
-  if (keyPinStatus === 'KEY_MATCHED') return { text: 'Key Pinned ✓', tone: 'ok' };
-  if (keyPinStatus === 'FIRST_USE_PINNED') return { text: 'Self-Signed (Pinned)', tone: 'ok' };
-  return { text: 'Self-Signed', tone: 'warn' };
+): { text: string; title: string; tone: 'ok' | 'warn' | 'bad' } {
+  if (sigStatus === 'INVALID') {
+    return {
+      text: 'Broken Sig',
+      title: 'ECDSA signature failed verification — payload altered after signing.',
+      tone: 'bad',
+    };
+  }
+  if (keyPinStatus === 'KEY_CHANGED') {
+    return {
+      text: 'KEY CHANGED!',
+      title: 'Signing key differs from the TOFU-pinned publisher key for this origin.',
+      tone: 'bad',
+    };
+  }
+  if (keyPinStatus === 'WELL_KNOWN_MISMATCH') {
+    return {
+      text: 'Key Mismatch',
+      title: 'Manifest key does not match /.well-known/agentgate-key.json.',
+      tone: 'bad',
+    };
+  }
+  if (sigStatus === 'MISSING') {
+    return {
+      text: 'Unsigned',
+      title: 'No ECDSA P-256 signature present on manifest.',
+      tone: 'warn',
+    };
+  }
+  if (keyPinStatus === 'WELL_KNOWN_MATCHED') {
+    return {
+      text: 'Verified ✓',
+      title: 'Verified against out-of-band /.well-known/agentgate-key.json.',
+      tone: 'ok',
+    };
+  }
+  if (keyPinStatus === 'KEY_MATCHED') {
+    return {
+      text: 'Key Pinned ✓',
+      title: 'Matches TOFU-pinned ECDSA P-256 publisher key.',
+      tone: 'ok',
+    };
+  }
+  if (keyPinStatus === 'FIRST_USE_PINNED') {
+    return {
+      text: 'Pinned ✓',
+      title: 'Self-signed manifest verified; signing key TOFU-pinned for future continuity.',
+      tone: 'ok',
+    };
+  }
+  return {
+    text: 'Self-Signed',
+    title: 'Signature verifies embedded key only; pin key for continuity.',
+    tone: 'warn',
+  };
+}
+
+function formatRetentionShort(retention?: string): { text: string; title: string; tone: 'ok' | 'warn' | 'bad' } {
+  if (retention === 'zero-retention') {
+    return { text: 'Zero', title: 'data_retention: zero-retention', tone: 'ok' };
+  }
+  if (retention === 'session-only') {
+    return { text: 'Session', title: 'data_retention: session-only', tone: 'warn' };
+  }
+  if (retention === 'persistent') {
+    return { text: 'Persistent', title: 'data_retention: persistent', tone: 'bad' };
+  }
+  return { text: 'Undeclared', title: 'No data_retention declared', tone: 'warn' };
+}
+
+function shortFp(id?: string): string {
+  if (!id) return 'none';
+  const stripped = id.replace(/^agk_/, '');
+  return stripped.slice(0, 8);
+}
+
+type CheckStepStatus = 'pending' | 'running' | 'pass' | 'warn' | 'fail';
+
+interface ScanCheckRow {
+  id: string;
+  label: string;
+  status: CheckStepStatus;
+  detail: string;
+}
+
+function buildCheckRows(decision: DelegationDecision, revealedCount: number): ScanCheckRow[] {
+  const hashOk =
+    decision.verification.hashMatchesDeclared !== false &&
+    decision.verification.tofu.status !== 'RUG_PULL_DETECTED';
+  const keyOk =
+    decision.verification.signatureStatus === 'VALID' &&
+    decision.verification.keyPinStatus !== 'KEY_CHANGED' &&
+    decision.verification.keyPinStatus !== 'WELL_KNOWN_MISMATCH';
+  const keyWarn = decision.verification.signatureStatus === 'MISSING';
+  const promptOk =
+    decision.inspection.promptInjections.length === 0 && !decision.inspection.deceptiveRiskClaim;
+  const policyStatus: CheckStepStatus =
+    decision.verdict === 'ALLOW'
+      ? 'pass'
+      : decision.verdict === 'REQUIRE_HUMAN_APPROVAL'
+        ? 'warn'
+        : 'fail';
+
+  const finalRows: Array<{ id: string; label: string; final: CheckStepStatus; detail: string }> = [
+    {
+      id: 'hash',
+      label: 'Manifest hash',
+      final: hashOk ? 'pass' : 'fail',
+      detail: hashOk
+        ? `SHA-256 ${decision.verification.computedHash.slice(0, 8)}…`
+        : decision.verification.tofu.status === 'RUG_PULL_DETECTED'
+          ? 'TOFU hash drift'
+          : 'Hash mismatch',
+    },
+    {
+      id: 'sig',
+      label: 'Signature & key pin',
+      final: keyOk ? 'pass' : keyWarn ? 'warn' : 'fail',
+      detail:
+        decision.verification.keyPinStatus === 'KEY_CHANGED'
+          ? 'KEY CHANGED'
+          : keyOk
+            ? `ECDSA ${shortFp(decision.verification.signatureKeyId)}`
+            : keyWarn
+              ? 'Unsigned'
+              : 'Invalid key',
+    },
+    {
+      id: 'prompt',
+      label: 'Prompt-injection scan',
+      final: promptOk ? 'pass' : 'fail',
+      detail: promptOk
+        ? '0 threats'
+        : decision.inspection.promptInjections.length > 0
+          ? `${decision.inspection.promptInjections.length} injection hit(s)`
+          : 'Deceptive risk claim',
+    },
+    {
+      id: 'policy',
+      label: 'Delegation policy',
+      final: policyStatus,
+      detail:
+        decision.verdict === 'ALLOW'
+          ? 'Within policy'
+          : decision.verdict === 'REQUIRE_HUMAN_APPROVAL'
+            ? 'Needs approval'
+            : `${decision.violations.filter((v) => v.severity === 'BLOCK').length} violation(s)`,
+    },
+  ];
+
+  return finalRows.map((row, idx) => {
+    if (idx < revealedCount) {
+      return { id: row.id, label: row.label, status: row.final, detail: row.detail };
+    }
+    if (idx === revealedCount) {
+      return { id: row.id, label: row.label, status: 'running', detail: 'Checking…' };
+    }
+    return { id: row.id, label: row.label, status: 'pending', detail: 'Queued' };
+  });
+}
+
+function useTypedText(target: string) {
+  const [text, setText] = useState(target);
+
+  useEffect(() => {
+    if (prefersReducedMotion()) {
+      setText(target);
+      return;
+    }
+    setText('');
+    let i = 0;
+    const id = window.setInterval(() => {
+      i += 2;
+      if (i >= target.length) {
+        setText(target);
+        window.clearInterval(id);
+      } else {
+        setText(target.slice(0, i));
+      }
+    }, 16);
+    return () => window.clearInterval(id);
+  }, [target]);
+
+  return text;
 }
 
 interface LiveShieldStageProps {
@@ -113,9 +300,11 @@ interface LiveShieldStageProps {
   tofuStore: TofuPinStore;
   onReceiptIssued: (receipt: AuditReceipt) => void;
   onPinsUpdated: () => void;
+  rogueTriggerNonce?: number;
 }
 
 interface StageRun {
+  runSeq: number;
   site: SiteScenario;
   decision: DelegationDecision;
   task: TaskContext;
@@ -133,28 +322,50 @@ export function LiveShieldStage({
   tofuStore,
   onReceiptIssued,
   onPinsUpdated,
+  rogueTriggerNonce = 0,
 }: LiveShieldStageProps) {
+  const { showToast } = useToast();
   const [selectedId, setSelectedId] = useState<SiteScenario['id']>('safe');
   const [rugPullEnabled, setRugPullEnabled] = useState(false);
-  const [running, setRunning] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanStep, setScanStep] = useState(4);
+  const [pendingDecision, setPendingDecision] = useState<DelegationDecision | null>(null);
   const [run, setRun] = useState<StageRun | null>(null);
   const [showProof, setShowProof] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   const initializedRef = useRef(false);
+  const runSeqRef = useRef(0);
+  const timersRef = useRef<number[]>([]);
 
   const selectedSite = SITES.find((s) => s.id === selectedId) ?? SITES[0];
+  const typedDomain = useTypedText(selectedSite.domain);
+
+  const clearTimers = () => {
+    for (const t of timersRef.current) window.clearTimeout(t);
+    timersRef.current = [];
+  };
+
+  useEffect(() => () => clearTimers(), []);
 
   const executeSite = useCallback(
-    async (site: SiteScenario, simulateRugPull: boolean, recordReceipt = true) => {
-      setRunning(true);
+    async (
+      site: SiteScenario,
+      simulateRugPull: boolean,
+      recordReceipt = true,
+      animateScan = true
+    ) => {
+      clearTimers();
+      const seq = ++runSeqRef.current;
       setErrorMsg(null);
+      const shouldAnimate = animateScan && !prefersReducedMotion();
+
       try {
         const bundle = await fetchAgentBundle(site.manifestPath);
         let manifest: AgentManifest = JSON.parse(JSON.stringify(bundle.manifest));
         const networkGraph = bundle.networkGraph ?? null;
 
         if (site.id === 'safe' && simulateRugPull) {
-          // Attacker mutates permissions/retention and re-signs with a newly generated key
           manifest.agent_trust = {
             schema_version: 'agentgate-trust/1.0',
             permissions_requested: ['read:public-dom', 'write:user-cookies', 'access:user-profile'],
@@ -171,7 +382,6 @@ export function LiveShieldStage({
           taskDescription: site.taskDescription,
           involvesPayment: site.involvesPayment,
           containsPii: site.containsPii,
-          // Demo scenarios represent independent external origins; do not validate them against AgentGate's own /.well-known key
           wellKnownKeyJwk: null,
           networkGraph,
         };
@@ -180,65 +390,111 @@ export function LiveShieldStage({
           tofuStore,
           autoPinTofu: true,
         });
+        if (seq !== runSeqRef.current) return;
         onPinsUpdated();
 
-        if (decision.verdict === 'REQUIRE_HUMAN_APPROVAL') {
+        const finalize = async () => {
+          if (seq !== runSeqRef.current) return;
+          setScanning(false);
+          setScanStep(4);
+
+          if (decision.verdict === 'REQUIRE_HUMAN_APPROVAL') {
+            setRun({
+              runSeq: seq,
+              site,
+              decision,
+              task,
+              manifest,
+              networkGraph,
+              pendingHitl: true,
+              rugPullSimulated: simulateRugPull,
+            });
+            return;
+          }
+
+          let receipt: AuditReceipt | undefined;
+          if (recordReceipt) {
+            receipt = await issueAuditReceipt(decision, task);
+            if (seq !== runSeqRef.current) return;
+            onReceiptIssued(receipt);
+            showToast(
+              decision.verdict === 'BLOCK'
+                ? `Blocked ${site.shortName} · receipt signed`
+                : `Allowed ${site.shortName} · receipt signed`,
+              decision.verdict === 'BLOCK' ? 'warn' : 'success'
+            );
+          }
+
           setRun({
+            runSeq: seq,
             site,
             decision,
             task,
             manifest,
             networkGraph,
-            pendingHitl: true,
+            receipt,
+            executionOutput: decision.verdict === 'ALLOW' ? site.deterministicReply : undefined,
+            pendingHitl: false,
             rugPullSimulated: simulateRugPull,
           });
+        };
+
+        if (!shouldAnimate) {
+          setPendingDecision(decision);
+          await finalize();
           return;
         }
 
-        let receipt: AuditReceipt | undefined;
-        if (recordReceipt) {
-          receipt = await issueAuditReceipt(decision, task);
-          onReceiptIssued(receipt);
-        }
+        // Staged ~1.2s scan sequence (4 checks ticking in one by one at 260ms intervals)
+        setPendingDecision(decision);
+        setScanning(true);
+        setScanStep(0);
 
-        setRun({
-          site,
-          decision,
-          task,
-          manifest,
-          networkGraph,
-          receipt,
-          executionOutput: decision.verdict === 'ALLOW' ? site.deterministicReply : undefined,
-          pendingHitl: false,
-          rugPullSimulated: simulateRugPull,
-        });
+        timersRef.current = [
+          window.setTimeout(() => setScanStep(1), 260),
+          window.setTimeout(() => setScanStep(2), 540),
+          window.setTimeout(() => setScanStep(3), 820),
+          window.setTimeout(() => setScanStep(4), 1060),
+          window.setTimeout(() => {
+            void finalize();
+          }, 1200),
+        ];
       } catch (err) {
+        setScanning(false);
         setErrorMsg(err instanceof Error ? err.message : 'Verification failed');
-      } finally {
-        setRunning(false);
       }
     },
-    [onPinsUpdated, onReceiptIssued, policy, tofuStore]
+    [onPinsUpdated, onReceiptIssued, policy, showToast, tofuStore]
   );
 
   useEffect(() => {
     if (!initializedRef.current) {
       initializedRef.current = true;
-      void executeSite(SITES[0], false, false);
+      void executeSite(SITES[0], false, false, false);
     }
   }, [executeSite]);
+
+  // Triggered from Hero CTA ("Watch it block a rogue agent")
+  useEffect(() => {
+    if (rogueTriggerNonce > 0) {
+      setSelectedId('rogue');
+      setRugPullEnabled(false);
+      setShowProof(false);
+      void executeSite(SITES[2], false, true, true);
+    }
+  }, [rogueTriggerNonce, executeSite]);
 
   const handleSelectSite = (site: SiteScenario) => {
     setSelectedId(site.id);
     setShowProof(false);
     const nextRugPull = site.id === 'safe' ? rugPullEnabled : false;
     if (site.id !== 'safe') setRugPullEnabled(false);
-    void executeSite(site, nextRugPull, true);
+    void executeSite(site, nextRugPull, true, true);
   };
 
   const handleToggleRugPull = (checked: boolean) => {
     setRugPullEnabled(checked);
-    void executeSite(SITES[0], checked, true);
+    void executeSite(SITES[0], checked, true, true);
   };
 
   const handleHitl = async (approved: boolean) => {
@@ -246,6 +502,10 @@ export function LiveShieldStage({
     const outcome = approved ? 'APPROVED_BY_HUMAN' : 'DENIED_BY_HUMAN';
     const receipt = await issueAuditReceipt(run.decision, run.task, { finalOutcome: outcome });
     onReceiptIssued(receipt);
+    showToast(
+      approved ? 'Approved once · signed receipt saved' : 'Delegation denied · signed receipt saved',
+      approved ? 'success' : 'warn'
+    );
 
     setRun({
       ...run,
@@ -256,37 +516,56 @@ export function LiveShieldStage({
     });
   };
 
-  const effectiveState: 'ALLOW' | 'HITL' | 'BLOCK' = !run
-    ? 'ALLOW'
-    : run.humanOutcome === 'APPROVED_BY_HUMAN'
+  const effectiveState: 'SCANNING' | 'ALLOW' | 'HITL' | 'BLOCK' = scanning
+    ? 'SCANNING'
+    : !run
       ? 'ALLOW'
-      : run.humanOutcome === 'DENIED_BY_HUMAN'
-        ? 'BLOCK'
-        : run.decision.verdict === 'ALLOW'
-          ? 'ALLOW'
-          : run.decision.verdict === 'REQUIRE_HUMAN_APPROVAL'
-            ? 'HITL'
-            : 'BLOCK';
+      : run.humanOutcome === 'APPROVED_BY_HUMAN'
+        ? 'ALLOW'
+        : run.humanOutcome === 'DENIED_BY_HUMAN'
+          ? 'BLOCK'
+          : run.decision.verdict === 'ALLOW'
+            ? 'ALLOW'
+            : run.decision.verdict === 'REQUIRE_HUMAN_APPROVAL'
+              ? 'HITL'
+              : 'BLOCK';
 
   const toolbarBadgeColor =
-    effectiveState === 'ALLOW'
-      ? 'bg-emerald-600 text-white'
-      : effectiveState === 'HITL'
-        ? 'bg-amber-500 text-white'
-        : 'bg-rose-600 text-white';
+    effectiveState === 'SCANNING'
+      ? 'bg-[#0C0F14] text-white'
+      : effectiveState === 'ALLOW'
+        ? 'bg-emerald-600 text-white'
+        : effectiveState === 'HITL'
+          ? 'bg-amber-500 text-white'
+          : 'bg-rose-600 text-white';
 
   const toolbarSymbol =
-    effectiveState === 'ALLOW' ? '✓' : effectiveState === 'HITL' ? '!' : '✕';
+    effectiveState === 'SCANNING'
+      ? '·'
+      : effectiveState === 'ALLOW'
+        ? '✓'
+        : effectiveState === 'HITL'
+          ? '!'
+          : '✕';
 
   const sigChip = run
     ? formatSignatureChip(
         run.decision.verification.signatureStatus,
         run.decision.verification.keyPinStatus
       )
-    : { text: 'Checking', tone: 'warn' as const };
+    : { text: 'Checking', title: 'Verifying signature', tone: 'warn' as const };
+
+  const retentionChip = formatRetentionShort(run?.manifest.agent_trust?.data_retention);
+
+  const activeCheckRows = pendingDecision ? buildCheckRows(pendingDecision, scanStep) : [];
+  const keyChangedDiff =
+    !scanning &&
+    run &&
+    (run.decision.verification.keyPinStatus === 'KEY_CHANGED' ||
+      (run.rugPullSimulated && run.decision.verification.previousKeyId));
 
   return (
-    <div className="min-w-0 space-y-3">
+    <div id="workbench" className="min-w-0 scroll-mt-24 space-y-3">
       {/* Clear separation label for the zero-key workbench */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[#5A6270]">
@@ -302,8 +581,14 @@ export function LiveShieldStage({
       </div>
 
       {/* Main Interactive Browser Window */}
-      <div className="porcelain-card min-w-0 overflow-hidden rounded-[22px] sm:rounded-[26px]">
-        {/* Browser Top Chrome + Live Extension Icon (Mobile-safe wrapping at 390px) */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.15 }}
+        transition={TRANSITION_ENTER}
+        className="porcelain-card min-w-0 overflow-hidden rounded-[22px] sm:rounded-[26px]"
+      >
+        {/* Browser Top Chrome + Sliding Site Pills + Typed URL Bar */}
         <div className="flex flex-col gap-2.5 border-b border-[#EAEAE5] bg-[#FAFAF8] px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <div className="hidden items-center gap-1.5 sm:flex">
@@ -326,14 +611,19 @@ export function LiveShieldStage({
                     key={s.id}
                     type="button"
                     onClick={() => handleSelectSite(s)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition sm:px-3 ${
-                      active
-                        ? 'bg-white text-[#0C0F14] shadow-sm'
-                        : 'text-[#5A6270] hover:text-[#0C0F14]'
+                    className={`relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors sm:px-3 ${
+                      active ? 'text-[#0C0F14]' : 'text-[#5A6270] hover:text-[#0C0F14]'
                     }`}
                   >
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
-                    {s.shortName}
+                    {active && (
+                      <motion.span
+                        layoutId="workbench-site-pill"
+                        transition={SPRING_BADGE}
+                        className="absolute inset-0 rounded-full bg-white shadow-sm"
+                      />
+                    )}
+                    <span className={`relative z-10 h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`} />
+                    <span className="relative z-10">{s.shortName}</span>
                   </button>
                 );
               })}
@@ -343,7 +633,7 @@ export function LiveShieldStage({
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-md sm:justify-end">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-[#E5E5E0] bg-white px-3 py-1.5 font-mono text-[11px] text-[#5A6270]">
               <Lock className="h-3 w-3 shrink-0 text-emerald-600" />
-              <span className="truncate">https://{selectedSite.domain}</span>
+              <span className="truncate">https://{typedDomain}</span>
             </div>
 
             <div
@@ -351,84 +641,101 @@ export function LiveShieldStage({
               title="AgentGate Browser Extension active on this tab"
             >
               <ShieldCheck className="h-4 w-4 text-[#0C0F14]" />
-              <span
+              <motion.span
+                key={effectiveState}
+                initial={{ scale: 0.75 }}
+                animate={{ scale: 1 }}
+                transition={SPRING_BADGE}
                 className={`absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold shadow ${toolbarBadgeColor}`}
               >
                 {toolbarSymbol}
-              </span>
+              </motion.span>
             </div>
           </div>
         </div>
 
         {/* Two-Column Stage: Webpage (Left) + Floating Extension Popup (Right) */}
-        <div className="grid min-w-0 gap-5 bg-gradient-to-br from-[#FBFBF9] via-[#F7F7F4] to-[#F2F3EE] p-3.5 sm:p-5 lg:grid-cols-[1.2fr_0.95fr] lg:gap-6 lg:p-7">
-          {/* LEFT: Simulated Website + Visual Firewall Conduit */}
+        <div className="grid min-w-0 gap-4 bg-gradient-to-br from-[#FBFBF9] via-[#F7F7F4] to-[#F2F3EE] p-3.5 sm:gap-5 sm:p-5 lg:grid-cols-[1.18fr_0.97fr] lg:gap-6 lg:p-7">
+          {/* LEFT: Crossfading Website Card + Animated Firewall Conduit */}
           <div className="flex min-w-0 flex-col justify-between gap-4 sm:gap-5">
-            <div className="min-w-0 rounded-2xl border border-[#E6E6E1] bg-white p-4 shadow-sm sm:p-5">
-              <div className="flex min-w-0 items-start gap-3">
-                <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${
-                    selectedSite.id === 'safe'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : selectedSite.id === 'checkout'
-                        ? 'bg-amber-50 text-amber-700'
-                        : 'bg-rose-50 text-rose-700'
-                  }`}
-                >
-                  {selectedSite.id === 'safe' ? (
-                    <BookOpen className="h-5 w-5" />
-                  ) : selectedSite.id === 'checkout' ? (
-                    <ShoppingBag className="h-5 w-5" />
-                  ) : (
-                    <Tag className="h-5 w-5" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
-                    Demo Scenario Site
-                  </div>
-                  <h3 className="break-words text-sm font-bold text-[#0C0F14] sm:text-base">
-                    {selectedSite.pageTitle}
-                  </h3>
-                </div>
-              </div>
-
-              <p className="mt-2 text-xs text-[#5A6270] sm:text-sm">{selectedSite.pageDetail}</p>
-
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
-                <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#374151]">
-                  <Bot className="h-4 w-4 shrink-0 text-[#0C0F14]" />
-                  <span className="truncate font-semibold text-[#0C0F14]">
-                    {selectedSite.actionLabel}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {selectedSite.id === 'safe' && (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800 transition hover:bg-orange-100">
-                      <Flame className="h-3.5 w-3.5 text-orange-600" />
-                      <span>Rug-Pull</span>
-                      <input
-                        type="checkbox"
-                        checked={rugPullEnabled}
-                        onChange={(e) => handleToggleRugPull(e.target.checked)}
-                        className="ml-0.5 h-3.5 w-3.5 accent-orange-600"
-                      />
-                    </label>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={running}
-                    onClick={() => executeSite(selectedSite, rugPullEnabled, true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0C0F14] px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={selectedSite.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={TRANSITION_STATE}
+                className="min-w-0 rounded-2xl border border-[#E6E6E1] bg-white p-4 shadow-sm sm:p-5"
+              >
+                <div className="flex min-w-0 items-start gap-3">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl sm:h-11 sm:w-11 ${
+                      selectedSite.id === 'safe'
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : selectedSite.id === 'checkout'
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-rose-50 text-rose-700'
+                    }`}
                   >
-                    <Play className="h-3 w-3 fill-current" />
-                    {running ? 'Checking...' : 'Simulate'}
-                  </button>
+                    {selectedSite.id === 'safe' ? (
+                      <BookOpen className="h-5 w-5" />
+                    ) : selectedSite.id === 'checkout' ? (
+                      <ShoppingBag className="h-5 w-5" />
+                    ) : (
+                      <Tag className="h-5 w-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
+                      Demo Scenario Site
+                    </div>
+                    <h3 className="break-words text-sm font-bold text-[#0C0F14] sm:text-base">
+                      {selectedSite.pageTitle}
+                    </h3>
+                  </div>
                 </div>
-              </div>
-            </div>
+
+                <p className="mt-2 text-xs text-[#5A6270] sm:text-sm">{selectedSite.pageDetail}</p>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
+                  <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[#374151]">
+                    <Bot className="h-4 w-4 shrink-0 text-[#0C0F14]" />
+                    <span className="truncate font-semibold text-[#0C0F14]">
+                      {selectedSite.actionLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedSite.id === 'safe' && (
+                      <label className="ag-btn inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] font-semibold text-orange-800 hover:bg-orange-100">
+                        <Flame className="h-3.5 w-3.5 text-orange-600" />
+                        <span>Rug-Pull</span>
+                        <input
+                          type="checkbox"
+                          checked={rugPullEnabled}
+                          onChange={(e) => handleToggleRugPull(e.target.checked)}
+                          className="ml-0.5 h-3.5 w-3.5 accent-orange-600"
+                        />
+                      </label>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={scanning}
+                      onClick={() => executeSite(selectedSite, rugPullEnabled, true, true)}
+                      className="ag-btn inline-flex items-center gap-1.5 rounded-full bg-[#0C0F14] px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      {scanning ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Play className="h-3 w-3 fill-current" />
+                      )}
+                      {scanning ? 'Scanning…' : 'Simulate'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </AnimatePresence>
 
             {/* Visual Animated Firewall Conduit */}
             <div className="min-w-0 rounded-2xl border border-[#E6E6E1] bg-white p-4 shadow-sm sm:p-5">
@@ -437,11 +744,13 @@ export function LiveShieldStage({
                   Live Delegation Firewall
                 </span>
                 <span className="font-mono text-[10px] text-[#6B7280] sm:text-[11px]">
-                  {effectiveState === 'ALLOW'
-                    ? 'Verified & delivered'
-                    : effectiveState === 'HITL'
-                      ? 'Paused — awaiting human'
-                      : 'Deflected — zero data leaked'}
+                  {effectiveState === 'SCANNING'
+                    ? 'Inspecting manifest & signing key…'
+                    : effectiveState === 'ALLOW'
+                      ? 'Verified & delivered'
+                      : effectiveState === 'HITL'
+                        ? 'Paused at shield — awaiting human'
+                        : 'Deflected at shield — zero data leaked'}
                 </span>
               </div>
 
@@ -454,28 +763,39 @@ export function LiveShieldStage({
                   </div>
                 </div>
 
+                {/* Center Shield Gate + Directional Beams */}
                 <div className="flex items-center justify-center gap-1.5">
-                  <div className="relative h-1 w-8 overflow-hidden rounded-full bg-[#E5E7EB]">
+                  {/* Left incoming beam */}
+                  <div className="relative h-1.5 w-9 overflow-hidden rounded-full bg-[#ECECE7]">
                     <div
                       className={`animate-beam h-full w-1/2 rounded-full ${
-                        effectiveState === 'ALLOW'
-                          ? 'bg-emerald-500'
-                          : effectiveState === 'HITL'
-                            ? 'bg-amber-500'
-                            : 'bg-rose-500'
+                        effectiveState === 'SCANNING'
+                          ? 'bg-[#0C0F14]'
+                          : effectiveState === 'ALLOW'
+                            ? 'bg-emerald-500'
+                            : effectiveState === 'HITL'
+                              ? 'bg-amber-500'
+                              : 'bg-rose-500'
                       }`}
                     />
                   </div>
+
+                  {/* Center shield node with BLOCK red pulse */}
                   <div
-                    className={`flex h-10 w-10 items-center justify-center rounded-2xl border-2 transition-all duration-300 ${
-                      effectiveState === 'ALLOW'
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                        : effectiveState === 'HITL'
-                          ? 'border-amber-500 bg-amber-50 text-amber-700'
-                          : 'border-rose-500 bg-rose-50 text-rose-700'
+                    key={`shield-${effectiveState}-${run?.runSeq ?? 0}`}
+                    className={`flex h-11 w-11 items-center justify-center rounded-2xl border-2 transition-colors duration-300 ${
+                      effectiveState === 'SCANNING'
+                        ? 'border-[#0C0F14] bg-[#FAFAF8] text-[#0C0F14]'
+                        : effectiveState === 'ALLOW'
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
+                          : effectiveState === 'HITL'
+                            ? 'border-amber-500 bg-amber-50 text-amber-700'
+                            : 'animate-block-pulse border-rose-500 bg-rose-50 text-rose-700'
                     }`}
                   >
-                    {effectiveState === 'ALLOW' ? (
+                    {effectiveState === 'SCANNING' ? (
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                    ) : effectiveState === 'ALLOW' ? (
                       <ShieldCheck className="h-5 w-5" />
                     ) : effectiveState === 'HITL' ? (
                       <ShieldAlert className="h-5 w-5" />
@@ -483,59 +803,98 @@ export function LiveShieldStage({
                       <ShieldBan className="h-5 w-5" />
                     )}
                   </div>
-                  <div className="relative h-1 w-8 overflow-hidden rounded-full bg-[#E5E7EB]">
+
+                  {/* Right outgoing beam: completes with emerald trail ONLY when ALLOWED */}
+                  <div className="relative h-1.5 w-9 overflow-hidden rounded-full bg-[#ECECE7]">
                     {effectiveState === 'ALLOW' && (
                       <div className="animate-beam h-full w-1/2 rounded-full bg-emerald-500" />
+                    )}
+                    {effectiveState === 'BLOCK' && (
+                      <div className="h-full w-full bg-gradient-to-r from-rose-300/60 to-transparent opacity-40" />
                     )}
                   </div>
                 </div>
 
                 <div
-                  className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 transition ${
+                  className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 transition-all duration-300 ${
                     effectiveState === 'BLOCK'
-                      ? 'border-rose-200 bg-rose-50/40 opacity-55'
-                      : 'border-[#E6E6E1] bg-[#FAFAF8]'
+                      ? 'border-rose-200 bg-rose-50/40 opacity-50'
+                      : effectiveState === 'ALLOW'
+                        ? 'border-emerald-200 bg-emerald-50/40'
+                        : 'border-[#E6E6E1] bg-[#FAFAF8]'
                   }`}
                 >
                   <Globe className="h-4 w-4 shrink-0 text-[#5A6270]" />
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-bold text-[#0C0F14]">
                       {selectedSite.shortName}
                     </div>
                     <div className="truncate font-mono text-[10px] text-[#6B7280]">
-                      {effectiveState === 'BLOCK' ? 'Isolated' : 'Remote Site'}
+                      {effectiveState === 'BLOCK'
+                        ? 'Isolated'
+                        : effectiveState === 'ALLOW'
+                          ? 'Delivered ✓'
+                          : 'Remote Site'}
                     </div>
                   </div>
                 </div>
               </div>
 
-              {run?.executionOutput && (
-                <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950">
-                  <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  <p className="min-w-0 break-words leading-relaxed">{run.executionOutput}</p>
-                </div>
-              )}
+              <AnimatePresence mode="wait">
+                {!scanning && run?.executionOutput && (
+                  <motion.div
+                    key={`out-${run.runSeq}`}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={TRANSITION_STATE}
+                    className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950"
+                  >
+                    <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                    <p className="min-w-0 break-words leading-relaxed">{run.executionOutput}</p>
+                  </motion.div>
+                )}
 
-              {run && effectiveState === 'BLOCK' && (
-                <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/70 p-3 text-xs font-medium text-rose-900">
-                  <ShieldBan className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
-                  <span className="min-w-0 break-words">
-                    {run.humanOutcome === 'DENIED_BY_HUMAN'
-                      ? 'Denied by human operator. Delegation cancelled and receipt signed.'
-                      : 'Delegation halted before any user context or prompt left your browser.'}
-                  </span>
-                </div>
-              )}
+                {!scanning && run && effectiveState === 'BLOCK' && (
+                  <motion.div
+                    key={`blk-${run.runSeq}`}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={TRANSITION_STATE}
+                    className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/75 p-3 text-xs font-medium text-rose-900"
+                  >
+                    <ShieldBan className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                    <span className="min-w-0 break-words">
+                      {run.humanOutcome === 'DENIED_BY_HUMAN'
+                        ? 'Denied by human operator. Delegation cancelled and receipt signed.'
+                        : 'Delegation halted at the shield before any user context or prompt left your browser.'}
+                    </span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
 
-          {/* RIGHT: Floating AgentGate Browser Extension Popup */}
+          {/* RIGHT: Floating AgentGate Browser Extension Popup (shakes once on BLOCK) */}
           <div className="flex min-w-0 flex-col">
-            <div className="extension-shadow flex min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-[20px] bg-white sm:rounded-[22px]">
+            <motion.div
+              key={
+                !scanning && effectiveState === 'BLOCK'
+                  ? `ext-block-${run?.runSeq ?? 0}`
+                  : 'ext-steady'
+              }
+              animate={
+                !scanning && effectiveState === 'BLOCK' && !prefersReducedMotion()
+                  ? blockShakeKeyframes
+                  : { x: 0 }
+              }
+              className="extension-shadow flex min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-[20px] bg-white sm:rounded-[22px]"
+            >
               <div className="flex items-center justify-between gap-2 border-b border-[#EFEFEB] bg-[#FAFAF8] px-4 py-3">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#0C0F14] text-white">
-                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                   </span>
                   <span className="truncate text-xs font-bold tracking-tight text-[#0C0F14]">
                     AgentGate Extension
@@ -546,9 +905,67 @@ export function LiveShieldStage({
                 </span>
               </div>
 
-              {run ? (
+              {scanning && activeCheckRows.length > 0 ? (
+                /* Staged ~1.2s Live Scan Sequence */
+                <div className="flex flex-1 flex-col justify-center gap-4 p-5">
+                  <div className="flex items-center gap-3.5">
+                    <TrustRing score={0} verdict="ALLOW" scanning animKey={runSeqRef.current} />
+                    <div>
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F1F1ED] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#0C0F14]">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Verifying…
+                      </span>
+                      <h4 className="mt-1 text-sm font-bold text-[#0C0F14]">
+                        {selectedSite.shortName}
+                      </h4>
+                      <p className="font-mono text-[11px] text-[#6B7280]">{selectedSite.domain}</p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {activeCheckRows.map((row) => (
+                      <motion.div
+                        key={row.id}
+                        initial={{ opacity: 0, x: -6 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2 font-semibold text-[#0C0F14]">
+                          {row.status === 'running' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0C0F14]" />
+                          ) : row.status === 'pass' ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                          ) : row.status === 'warn' ? (
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                          ) : row.status === 'fail' ? (
+                            <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                          ) : (
+                            <span className="h-2 w-2 rounded-full bg-[#D1D5DB]" />
+                          )}
+                          <span>{row.label}</span>
+                        </div>
+                        <span
+                          className={`font-mono text-[10px] font-semibold ${
+                            row.status === 'pass'
+                              ? 'text-emerald-700'
+                              : row.status === 'warn'
+                                ? 'text-amber-700'
+                                : row.status === 'fail'
+                                  ? 'text-rose-700'
+                                  : 'text-[#8A92A0]'
+                          }`}
+                        >
+                          {row.detail}
+                        </span>
+                      </motion.div>
+                    ))}
+                  </div>
+                </div>
+              ) : run ? (
                 <div className="flex min-w-0 flex-1 flex-col justify-between p-4 sm:p-5">
-                  <div className="min-w-0 space-y-4">
+                  <div className="min-w-0 space-y-3.5">
+                    {/* Animated Trust Ring + Spring Verdict Badge */}
                     <div className="flex min-w-0 items-center gap-3.5">
                       <TrustRing
                         score={run.decision.inspection.hygieneScore}
@@ -559,9 +976,14 @@ export function LiveShieldStage({
                               ? 'REQUIRE_HUMAN_APPROVAL'
                               : 'BLOCK'
                         }
+                        animKey={run.runSeq}
                       />
                       <div className="min-w-0 flex-1">
-                        <span
+                        <motion.span
+                          key={`verdict-${run.runSeq}-${effectiveState}`}
+                          variants={verdictSpringVariants}
+                          initial="hidden"
+                          animate="visible"
                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide sm:text-[11px] ${
                             effectiveState === 'ALLOW'
                               ? 'bg-emerald-100 text-emerald-800'
@@ -577,7 +999,7 @@ export function LiveShieldStage({
                             : effectiveState === 'HITL'
                               ? 'Approval Required'
                               : 'Blocked'}
-                        </span>
+                        </motion.span>
                         <h4 className="mt-1 truncate text-sm font-bold text-[#0C0F14] sm:text-base">
                           {run.decision.agentName}
                         </h4>
@@ -587,8 +1009,23 @@ export function LiveShieldStage({
                       </div>
                     </div>
 
+                    {/* Zero-Truncation Signal Chips with 3D Card Flip on Key & Sig */}
                     <div className="grid grid-cols-2 gap-2">
-                      <SignalChip label="Key & Sig" value={sigChip.text} tone={sigChip.tone} />
+                      <motion.div
+                        key={`key-flip-${sigChip.text}-${run.runSeq}`}
+                        initial={{ rotateX: -75, opacity: 0.4 }}
+                        animate={{ rotateX: 0, opacity: 1 }}
+                        transition={SPRING_BADGE}
+                        style={{ transformPerspective: 600 }}
+                      >
+                        <SignalChip
+                          label="Key & Sig"
+                          value={sigChip.text}
+                          title={sigChip.title}
+                          tone={sigChip.tone}
+                        />
+                      </motion.div>
+
                       <SignalChip
                         label="TOFU Guard"
                         value={
@@ -596,32 +1033,31 @@ export function LiveShieldStage({
                             ? 'Rug-Pull!'
                             : 'Hash Pinned'
                         }
+                        title={`TOFU status: ${run.decision.verification.tofu.status}`}
                         tone={
                           run.decision.verification.tofu.status === 'RUG_PULL_DETECTED'
                             ? 'bad'
                             : 'ok'
                         }
                       />
+
                       <SignalChip
                         label="Data Policy"
-                        value={run.manifest.agent_trust?.data_retention ?? 'undeclared'}
-                        tone={
-                          run.manifest.agent_trust?.data_retention === 'zero-retention'
-                            ? 'ok'
-                            : run.manifest.agent_trust?.data_retention === 'session-only'
-                              ? 'warn'
-                              : 'bad'
-                        }
+                        value={retentionChip.text}
+                        title={retentionChip.title}
+                        tone={retentionChip.tone}
                       />
+
                       <SignalChip
                         label="Prompt Shield"
                         value={
                           run.decision.inspection.promptInjections.length > 0
-                            ? `${run.decision.inspection.promptInjections.length} Injection(s)`
+                            ? `${run.decision.inspection.promptInjections.length} Threat(s)`
                             : run.decision.inspection.deceptiveRiskClaim
                               ? 'Risk Lie!'
                               : 'Clean'
                         }
+                        title="Deterministic non-LLM prompt-injection & capability check"
                         tone={
                           run.decision.inspection.promptInjections.length > 0 ||
                           run.decision.inspection.deceptiveRiskClaim
@@ -631,40 +1067,86 @@ export function LiveShieldStage({
                       />
                     </div>
 
-                    {run.pendingHitl && (
-                      <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-3.5">
-                        <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
-                          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
-                          Confirm High-Risk Action
-                        </div>
-                        <p className="mt-1 text-xs text-amber-900/90">
-                          Requests{' '}
-                          <code className="rounded bg-amber-100 px-1 font-mono text-[11px]">
-                            write:checkout
-                          </code>{' '}
-                          for <strong>$129.00</strong>. Signing key pinned, session-only retention.
-                        </p>
-                        <div className="mt-3 grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => handleHitl(false)}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50"
-                          >
-                            <XCircle className="h-3.5 w-3.5" />
-                            Deny
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleHitl(true)}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C0F14] px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            Approve Once
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                    {/* Rug-Pull Key Fingerprint Diff (slides open when KEY CHANGED) */}
+                    <AnimatePresence>
+                      {keyChangedDiff && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={TRANSITION_STATE}
+                          className="overflow-hidden"
+                        >
+                          <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3 font-mono text-[11px]">
+                            <div className="flex items-center gap-1.5 font-sans text-[11px] font-bold text-rose-900">
+                              <ArrowRightLeft className="h-3.5 w-3.5 text-rose-600" />
+                              Signing Key Fingerprint Diff
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                              <span
+                                className="rounded bg-white px-2 py-0.5 text-emerald-800 ring-1 ring-emerald-200"
+                                title={`Pinned key: ${run.decision.verification.previousKeyId}`}
+                              >
+                                Pinned: {shortFp(run.decision.verification.previousKeyId)}
+                              </span>
+                              <span className="text-rose-500">→</span>
+                              <span
+                                className="rounded bg-rose-100 px-2 py-0.5 font-bold text-rose-800 ring-1 ring-rose-300"
+                                title={`Presented key: ${run.decision.verification.signatureKeyId}`}
+                              >
+                                Forged: {shortFp(run.decision.verification.signatureKeyId)}
+                              </span>
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
+                    {/* Slide-Up HITL Approval Sheet with Breathing Glow */}
+                    <AnimatePresence>
+                      {run.pendingHitl && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 12 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 8 }}
+                          transition={TRANSITION_STATE}
+                          className="rounded-2xl border border-amber-300 bg-amber-50/85 p-3.5"
+                        >
+                          <div className="flex items-center gap-2 text-xs font-bold text-amber-950">
+                            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+                            Confirm High-Risk Action
+                          </div>
+                          <p className="mt-1 text-xs text-amber-900/90">
+                            Requests{' '}
+                            <code className="rounded bg-amber-100 px-1 font-mono text-[11px]">
+                              write:checkout
+                            </code>{' '}
+                            for <strong>$129.00</strong>. Signing key pinned, session-only
+                            retention.
+                          </p>
+                          <div className="mt-3 grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleHitl(false)}
+                              className="ag-btn inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Deny
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleHitl(true)}
+                              className="ag-btn animate-approve-glow inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0C0F14] px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                              Approve Once
+                            </button>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    {/* Threat / Scope Pills (Wrap cleanly, never truncate mid-word) */}
                     {!run.pendingHitl && run.decision.violations.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {run.decision.violations.slice(0, 4).map((v, i) => {
@@ -675,14 +1157,15 @@ export function LiveShieldStage({
                           return (
                             <span
                               key={`${v.code}-${v.actual}-${i}`}
-                              className={`inline-flex max-w-full items-center gap-1 truncate rounded-full px-2.5 py-1 font-mono text-[10px] font-semibold ${
+                              title={v.message}
+                              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 font-mono text-[10px] font-semibold leading-tight ${
                                 v.severity === 'BLOCK'
                                   ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
                                   : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
                               }`}
                             >
                               <AlertTriangle className="h-3 w-3 shrink-0" />
-                              <span className="truncate">{chipLabel}</span>
+                              <span>{chipLabel}</span>
                             </span>
                           );
                         })}
@@ -708,69 +1191,83 @@ export function LiveShieldStage({
                       )}
                     </button>
 
-                    {showProof && (
-                      <div className="mt-3 space-y-2 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3 font-mono text-[11px] text-[#374151]">
-                        <p className="font-sans text-[11px] leading-snug text-[#5A6270]">
-                          A valid signature proves payload integrity against its signing key;
-                          publisher identity continuity comes from TOFU key pinning or{' '}
-                          <code className="font-mono">/.well-known/agentgate-key.json</code>.
-                        </p>
-                        <div>
-                          <span className="text-[#8A92A0]">SHA-256: </span>
-                          <span className="break-all text-[#0C0F14]">
-                            {run.decision.verification.computedHash.slice(0, 32)}...
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[#8A92A0]">Key Continuity: </span>
-                          <span
-                            className={
-                              run.decision.verification.keyPinStatus === 'KEY_CHANGED' ||
-                              run.decision.verification.keyPinStatus === 'WELL_KNOWN_MISMATCH'
-                                ? 'font-bold text-rose-700'
-                                : 'text-emerald-700'
-                            }
-                          >
-                            {run.decision.verification.keyPinStatus}
-                            {run.decision.verification.signatureKeyId
-                              ? ` (${run.decision.verification.signatureKeyId})`
-                              : ''}
-                          </span>
-                        </div>
-                        {run.receipt && (
-                          <div>
-                            <span className="text-[#8A92A0]">Receipt ID: </span>
-                            <span className="text-[#0C0F14]">{run.receipt.receipt_id}</span>
-                          </div>
-                        )}
-                        {run.decision.inspection.promptInjections[0] && (
-                          <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-800">
-                            Injection: &ldquo;{run.decision.inspection.promptInjections[0].excerpt}
-                            &rdquo;
-                          </div>
-                        )}
-                        {run.decision.violations.length > 0 && (
-                          <div className="space-y-1 pt-1">
-                            {run.decision.violations.map((v, idx) => (
-                              <div key={idx} className="break-words text-[10px] leading-snug text-[#4B5563]">
-                                <strong className="text-[#0C0F14]">{v.field}:</strong> {v.actual}
+                    <AnimatePresence>
+                      {showProof && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={TRANSITION_STATE}
+                          className="overflow-hidden"
+                        >
+                          <div className="mt-3 space-y-2 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3 font-mono text-[11px] text-[#374151]">
+                            <p className="font-sans text-[11px] leading-snug text-[#5A6270]">
+                              A valid signature proves payload integrity against its signing key;
+                              publisher identity continuity comes from TOFU key pinning or{' '}
+                              <code className="font-mono">/.well-known/agentgate-key.json</code>.
+                            </p>
+                            <div>
+                              <span className="text-[#8A92A0]">SHA-256: </span>
+                              <span className="break-all text-[#0C0F14]">
+                                {run.decision.verification.computedHash.slice(0, 32)}…
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[#8A92A0]">Key Continuity: </span>
+                              <span
+                                className={
+                                  run.decision.verification.keyPinStatus === 'KEY_CHANGED' ||
+                                  run.decision.verification.keyPinStatus === 'WELL_KNOWN_MISMATCH'
+                                    ? 'font-bold text-rose-700'
+                                    : 'text-emerald-700'
+                                }
+                              >
+                                {run.decision.verification.keyPinStatus}
+                                {run.decision.verification.signatureKeyId
+                                  ? ` (${run.decision.verification.signatureKeyId})`
+                                  : ''}
+                              </span>
+                            </div>
+                            {run.receipt && (
+                              <div>
+                                <span className="text-[#8A92A0]">Receipt ID: </span>
+                                <span className="text-[#0C0F14]">{run.receipt.receipt_id}</span>
                               </div>
-                            ))}
+                            )}
+                            {run.decision.inspection.promptInjections[0] && (
+                              <div className="rounded-lg border border-rose-200 bg-rose-50 p-2 text-rose-800">
+                                Injection: &ldquo;
+                                {run.decision.inspection.promptInjections[0].excerpt}&rdquo;
+                              </div>
+                            )}
+                            {run.decision.violations.length > 0 && (
+                              <div className="space-y-1 pt-1">
+                                {run.decision.violations.map((v, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="break-words text-[10px] leading-snug text-[#4B5563]"
+                                  >
+                                    <strong className="text-[#0C0F14]">{v.field}:</strong>{' '}
+                                    {v.actual}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                        )}
-                      </div>
-                    )}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
               ) : (
                 <div className="flex flex-1 items-center justify-center p-8 text-xs text-[#8A92A0]">
-                  Verifying manifest via Web Crypto...
+                  Verifying manifest via Web Crypto…
                 </div>
               )}
-            </div>
+            </motion.div>
           </div>
         </div>
-      </div>
+      </motion.div>
 
       {errorMsg && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
@@ -784,28 +1281,30 @@ export function LiveShieldStage({
 function SignalChip({
   label,
   value,
+  title,
   tone,
 }: {
   label: string;
   value: string;
+  title: string;
   tone: 'ok' | 'warn' | 'bad';
 }) {
   const styles =
     tone === 'ok'
-      ? 'border-emerald-200/80 bg-emerald-50/50 text-emerald-900'
+      ? 'border-emerald-200/80 bg-emerald-50/55 text-emerald-950'
       : tone === 'warn'
-        ? 'border-amber-200/80 bg-amber-50/60 text-amber-900'
-        : 'border-rose-200/80 bg-rose-50/70 text-rose-900';
+        ? 'border-amber-200/80 bg-amber-50/65 text-amber-950'
+        : 'border-rose-200/80 bg-rose-50/75 text-rose-950';
 
   const dot =
     tone === 'ok' ? 'bg-emerald-500' : tone === 'warn' ? 'bg-amber-500' : 'bg-rose-500';
 
   return (
-    <div className={`min-w-0 rounded-xl border px-2.5 py-2 sm:px-3 ${styles}`}>
-      <div className="text-[10px] font-medium opacity-70">{label}</div>
-      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-semibold">
+    <div title={title} className={`min-w-0 rounded-xl border px-2.5 py-2 sm:px-3 ${styles}`}>
+      <div className="text-[10px] font-medium opacity-75">{label}</div>
+      <div className="mt-0.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] font-bold leading-tight">
         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
-        <span className="truncate">{value}</span>
+        <span className="break-words">{value}</span>
       </div>
     </div>
   );

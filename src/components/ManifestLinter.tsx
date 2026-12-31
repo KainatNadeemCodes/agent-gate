@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Globe,
   KeyRound,
@@ -9,6 +10,7 @@ import {
   AlertTriangle,
   XCircle,
   Sparkles,
+  ClipboardPaste,
 } from 'lucide-react';
 import {
   BrowserTofuStore,
@@ -23,6 +25,8 @@ import {
   type NetworkGraph,
 } from '@agentgate/runtime';
 import { TrustRing } from './TrustRing';
+import { TRANSITION_ENTER, fadeUpVariants, staggerContainerVariants } from '../lib/motion';
+import { useToast } from './Toast';
 
 const REAL_SITES = [
   { label: 'Agent Customs (Live)', url: 'https://montbaga.github.io/agent-customs/' },
@@ -68,6 +72,7 @@ const DEFAULT_SAMPLE = JSON.stringify(
 const auditTofuStore = new BrowserTofuStore();
 
 export function ManifestLinter() {
+  const { showToast } = useToast();
   const [urlInput, setUrlInput] = useState('https://montbaga.github.io/agent-customs/');
   const [loadedOrigin, setLoadedOrigin] = useState('https://example.org');
   const [wellKnownKeyJwk, setWellKnownKeyJwk] = useState<JsonWebKey | null>(null);
@@ -83,6 +88,7 @@ export function ManifestLinter() {
   const [keyPinStatus, setKeyPinStatus] = useState<KeyPinStatus>('UNCHECKED');
   const [copied, setCopied] = useState(false);
   const [signBanner, setSignBanner] = useState<string | null>(null);
+  const [auditNonce, setAuditNonce] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -129,6 +135,8 @@ export function ManifestLinter() {
       setWellKnownKeyJwk(bundle.wellKnownKeyJwk ?? null);
       setJsonText(JSON.stringify(bundle.manifest, null, 2));
       setNetworkGraph(bundle.networkGraph ?? null);
+      setAuditNonce((n) => n + 1);
+      showToast(`Audited ${bundle.origin}`, 'success');
     } catch (err) {
       setFetchError(
         err instanceof Error
@@ -140,14 +148,27 @@ export function ManifestLinter() {
     }
   };
 
+  const handlePaste = async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip.trim()) {
+        setUrlInput(clip.trim());
+        showToast('Pasted URL from clipboard', 'info');
+      }
+    } catch {
+      showToast('Clipboard access blocked — paste with Ctrl+V', 'warn');
+    }
+  };
+
   const handleSign = async () => {
     try {
       const parsed = JSON.parse(jsonText) as AgentManifest;
       const { signedManifest, keyPair } = await signManifest(parsed);
       setJsonText(JSON.stringify(signedManifest, null, 2));
       setSignBanner(
-        `Signed in-browser with ECDSA P-256 (${keyPair.keyId}). Publish the public JWK at /.well-known/agentgate-key.json or rely on TOFU key pinning for continuity.`
+        `Signed in-browser with ECDSA P-256 (${keyPair.keyId}). Publish the public JWK at /.well-known/agentgate-key.json or rely on TOFU key pinning.`
       );
+      showToast(`Signed manifest (${keyPair.keyId})`, 'success');
     } catch (err) {
       setParseError(err instanceof Error ? err.message : 'Invalid JSON');
     }
@@ -156,6 +177,7 @@ export function ManifestLinter() {
   const handleCopy = async () => {
     await navigator.clipboard.writeText(jsonText);
     setCopied(true);
+    showToast('Manifest JSON copied', 'success');
     setTimeout(() => setCopied(false), 1600);
   };
 
@@ -167,6 +189,7 @@ export function ManifestLinter() {
     a.download = 'agent-manifest.json';
     a.click();
     URL.revokeObjectURL(url);
+    showToast('Downloaded agent-manifest.json', 'info');
   };
 
   const ringVerdict = !inspection
@@ -177,55 +200,91 @@ export function ManifestLinter() {
         ? 'REQUIRE_HUMAN_APPROVAL'
         : 'BLOCK';
 
+  const sigRowTone: 'ok' | 'warn' | 'bad' =
+    sigStatus === 'INVALID' ||
+    keyPinStatus === 'KEY_CHANGED' ||
+    keyPinStatus === 'WELL_KNOWN_MISMATCH'
+      ? 'bad'
+      : sigStatus === 'MISSING'
+        ? 'warn'
+        : 'ok';
+
   const sigLabel =
     sigStatus === 'INVALID'
-      ? 'INVALID'
+      ? 'Invalid signature'
       : keyPinStatus === 'WELL_KNOWN_MATCHED'
-        ? 'Well-Known Key ✓'
+        ? 'Verified (.well-known)'
         : keyPinStatus === 'WELL_KNOWN_MISMATCH'
-          ? 'Well-Known Mismatch'
+          ? 'Well-known mismatch'
           : keyPinStatus === 'KEY_CHANGED'
             ? 'KEY CHANGED!'
             : keyPinStatus === 'KEY_MATCHED'
-              ? 'Pinned Key ✓'
+              ? 'Key Pinned ✓'
               : sigStatus === 'VALID'
                 ? 'Self-Signed'
                 : 'Unsigned';
 
   return (
-    <div className="min-w-0 space-y-5">
-      {/* Live URL Search Card */}
-      <div className="porcelain-card min-w-0 rounded-3xl p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <div className="relative min-w-0 flex-1">
-            <Globe className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A92A0]" />
+    <motion.div
+      variants={staggerContainerVariants}
+      initial="hidden"
+      animate="visible"
+      className="min-w-0 space-y-5"
+    >
+      {/* Big URL Field with Paste Button + Example Chips */}
+      <motion.div variants={fadeUpVariants} className="porcelain-card min-w-0 rounded-3xl p-4 sm:p-6">
+        <div className="mb-3">
+          <h2 className="text-lg font-extrabold tracking-tight text-[#0C0F14]">
+            Audit Any Open Agentic Website
+          </h2>
+          <p className="text-xs text-[#5A6270]">
+            Fetch a live site&apos;s manifest and network graph directly from your browser, lint
+            against WWAW MVP §3.3, and sign with Web Crypto ECDSA P-256.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-2.5 sm:flex-row">
+          <div className="relative flex min-w-0 flex-1 items-center rounded-full border border-[#DCDCD5] bg-[#FAFAF8] transition focus-within:border-emerald-600 focus-within:bg-white focus-within:ring-2 focus-within:ring-emerald-600/15">
+            <Globe className="ml-4 h-4 w-4 shrink-0 text-[#8A92A0]" />
             <input
               type="text"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="Paste any Open Agentic Website URL (e.g. https://montbaga.github.io/agent-customs/)"
-              className="w-full rounded-full border border-[#E2E2DC] bg-[#FAFAF8] py-2.5 pl-10 pr-4 font-mono text-xs text-[#0C0F14] focus:border-[#0C0F14] focus:bg-white focus:outline-none"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleFetchUrl();
+              }}
+              placeholder="https://montbaga.github.io/agent-customs/"
+              className="w-full min-w-0 bg-transparent px-3 py-3 font-mono text-xs text-[#0C0F14] focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={() => void handlePaste()}
+              className="mr-1.5 inline-flex shrink-0 items-center gap-1 rounded-full border border-[#E5E5E0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#5A6270] transition hover:border-[#0C0F14] hover:text-[#0C0F14]"
+              title="Paste URL from clipboard"
+            >
+              <ClipboardPaste className="h-3 w-3" />
+              <span>Paste</span>
+            </button>
           </div>
           <button
             type="button"
             disabled={fetching}
-            onClick={() => handleFetchUrl()}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#0C0F14] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+            onClick={() => void handleFetchUrl()}
+            className="ag-btn inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#0C0F14] px-6 py-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
           >
-            {fetching ? 'Auditing...' : 'Audit Live URL'}
+            {fetching ? 'Auditing…' : 'Audit Live URL'}
           </button>
         </div>
 
-        <div className="mt-3 space-y-2">
+        <div className="mt-3.5 space-y-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-[11px] font-semibold text-[#5A6270]">Real WWAW sites:</span>
             {REAL_SITES.map((q) => (
               <button
                 key={q.url}
                 type="button"
-                onClick={() => handleFetchUrl(q.url)}
-                className="rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1 text-[11px] font-semibold text-emerald-900 transition hover:border-emerald-500"
+                onClick={() => void handleFetchUrl(q.url)}
+                className="ag-btn rounded-full border border-emerald-200 bg-emerald-50/75 px-3 py-1 text-[11px] font-semibold text-emerald-900 hover:border-emerald-500"
               >
                 {q.label}
               </button>
@@ -237,8 +296,8 @@ export function ManifestLinter() {
               <button
                 key={q.url}
                 type="button"
-                onClick={() => handleFetchUrl(q.url)}
-                className="rounded-full border border-[#E5E5E0] bg-white px-3 py-1 text-[11px] font-semibold text-[#374151] transition hover:border-[#0C0F14] hover:text-[#0C0F14]"
+                onClick={() => void handleFetchUrl(q.url)}
+                className="ag-btn rounded-full border border-[#E5E5E0] bg-white px-3 py-1 text-[11px] font-semibold text-[#374151] hover:border-[#0C0F14] hover:text-[#0C0F14]"
               >
                 {q.label}
               </button>
@@ -251,10 +310,13 @@ export function ManifestLinter() {
             <strong>Fetch / CORS Notice:</strong> {fetchError}
           </div>
         )}
-      </div>
+      </motion.div>
 
       {/* Two-Column Visual Report + JSON Signer */}
-      <div className="grid min-w-0 gap-5 lg:grid-cols-[1.05fr_0.95fr]">
+      <motion.div
+        variants={fadeUpVariants}
+        className="grid min-w-0 gap-5 lg:grid-cols-[1.05fr_0.95fr]"
+      >
         <div className="porcelain-card flex min-w-0 flex-col rounded-3xl p-4 sm:p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono text-xs font-bold text-[#0C0F14]">agent-manifest.json</span>
@@ -262,15 +324,15 @@ export function ManifestLinter() {
               <button
                 type="button"
                 onClick={handleSign}
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-700"
+                className="ag-btn inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 Sign (ECDSA)
               </button>
               <button
                 type="button"
-                onClick={handleCopy}
-                className="inline-flex items-center gap-1 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#374151] hover:border-[#0C0F14]"
+                onClick={() => void handleCopy()}
+                className="ag-btn inline-flex items-center gap-1 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#374151] hover:border-[#0C0F14]"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -282,7 +344,7 @@ export function ManifestLinter() {
               <button
                 type="button"
                 onClick={handleDownload}
-                className="rounded-full border border-[#E2E2DC] bg-white p-1.5 text-[#374151] hover:border-[#0C0F14]"
+                className="ag-btn rounded-full border border-[#E2E2DC] bg-white p-1.5 text-[#374151] hover:border-[#0C0F14]"
                 title="Download signed agent-manifest.json"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -312,11 +374,34 @@ export function ManifestLinter() {
           )}
         </div>
 
-        <div className="porcelain-card min-w-0 space-y-5 rounded-3xl p-4 sm:p-5">
-          {inspection ? (
+        {/* Right: Skeleton while fetching, else Animated Check Rows + Findings */}
+        <div className="porcelain-card min-w-0 space-y-4 rounded-3xl p-4 sm:p-5">
+          {fetching ? (
+            <div className="space-y-4 py-2" aria-busy="true">
+              <div className="flex items-center gap-4">
+                <div className="h-[74px] w-[74px] animate-pulse rounded-full bg-[#EFEFEB]" />
+                <div className="flex-1 space-y-2">
+                  <div className="h-4 w-40 animate-pulse rounded bg-[#EFEFEB]" />
+                  <div className="h-3 w-56 animate-pulse rounded bg-[#F4F4F0]" />
+                </div>
+              </div>
+              {[0, 1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="h-10 animate-pulse rounded-xl border border-[#EFEFEB] bg-[#FAFAF8]"
+                />
+              ))}
+              <div className="h-16 animate-pulse rounded-2xl bg-[#F4F4F0]" />
+            </div>
+          ) : inspection ? (
             <>
               <div className="flex items-center gap-4">
-                <TrustRing score={inspection.hygieneScore} verdict={ringVerdict} size={74} />
+                <TrustRing
+                  score={inspection.hygieneScore}
+                  verdict={ringVerdict}
+                  size={74}
+                  animKey={auditNonce}
+                />
                 <div className="min-w-0">
                   <h3 className="text-base font-bold text-[#0C0F14]">Static Security Audit</h3>
                   <p className="mt-0.5 text-xs text-[#6B7280]">
@@ -325,46 +410,43 @@ export function ManifestLinter() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <MiniCheck
-                  label="WWAW MVP §3.3"
-                  ok={inspection.wwawCompliant}
-                  text={inspection.wwawCompliant ? 'Compliant' : 'Missing Fields'}
+              {/* 4 Animated Check Rows matching Live Shield */}
+              <motion.div
+                key={auditNonce}
+                variants={staggerContainerVariants}
+                initial="hidden"
+                animate="visible"
+                className="space-y-2"
+              >
+                <AuditCheckRow
+                  label="WWAW MVP §3.3 schema"
+                  detail={inspection.wwawCompliant ? 'Compliant' : 'Missing required fields'}
+                  tone={inspection.wwawCompliant ? 'ok' : 'bad'}
                 />
-                <MiniCheck
-                  label="Key & Signature"
-                  ok={
-                    keyPinStatus === 'WELL_KNOWN_MATCHED' ||
-                    keyPinStatus === 'KEY_MATCHED' ||
-                    sigStatus === 'VALID'
-                  }
-                  warn={sigStatus === 'MISSING'}
-                  bad={
-                    sigStatus === 'INVALID' ||
-                    keyPinStatus === 'KEY_CHANGED' ||
-                    keyPinStatus === 'WELL_KNOWN_MISMATCH'
-                  }
-                  text={sigLabel}
+                <AuditCheckRow
+                  label="Signature & key pin"
+                  detail={sigLabel}
+                  tone={sigRowTone}
                 />
-                <MiniCheck
-                  label="Risk Integrity"
-                  ok={!inspection.deceptiveRiskClaim}
-                  text={
+                <AuditCheckRow
+                  label="Prompt-injection scan"
+                  detail={
+                    inspection.promptInjections.length === 0
+                      ? 'Clean (0 hits)'
+                      : `${inspection.promptInjections.length} threat(s)`
+                  }
+                  tone={inspection.promptInjections.length === 0 ? 'ok' : 'bad'}
+                />
+                <AuditCheckRow
+                  label="Risk claim vs. tools"
+                  detail={
                     inspection.deceptiveRiskClaim
-                      ? `Lie (${inspection.declaredRisk} → ${inspection.inferredRisk})`
+                      ? `Mismatch (${inspection.declaredRisk} → ${inspection.inferredRisk})`
                       : `${inspection.declaredRisk} (${inspection.inferredRisk} inferred)`
                   }
+                  tone={inspection.deceptiveRiskClaim ? 'bad' : 'ok'}
                 />
-                <MiniCheck
-                  label="Prompt Shield"
-                  ok={inspection.promptInjections.length === 0}
-                  text={
-                    inspection.promptInjections.length === 0
-                      ? 'Clean'
-                      : `${inspection.promptInjections.length} Injection(s)`
-                  }
-                />
-              </div>
+              </motion.div>
 
               <div className="rounded-2xl border border-[#ECECE7] bg-[#FAFAF8] p-3 font-mono text-[11px]">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
@@ -375,7 +457,7 @@ export function ManifestLinter() {
 
               <div>
                 <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#8A92A0]">
-                  Diagnostics ({inspection.lintFindings.length})
+                  Findings ({inspection.lintFindings.length})
                 </div>
                 {inspection.lintFindings.length === 0 ? (
                   <div className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 p-3.5 text-xs font-medium text-emerald-900">
@@ -389,13 +471,18 @@ export function ManifestLinter() {
                         key={`${f.code}-${i}`}
                         className={`rounded-xl border px-3 py-2.5 text-xs ${
                           f.severity === 'error'
-                            ? 'border-rose-200 bg-rose-50/70 text-rose-900'
+                            ? 'border-rose-200 bg-rose-50/75 text-rose-900'
                             : f.severity === 'warning'
-                              ? 'border-amber-200 bg-amber-50/70 text-amber-900'
+                              ? 'border-amber-200 bg-amber-50/75 text-amber-900'
                               : 'border-[#E5E5E0] bg-[#FAFAF8] text-[#374151]'
                         }`}
                       >
-                        <div className="font-mono text-[11px] font-bold">{f.code}</div>
+                        <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                          <span className="font-bold">{f.code}</span>
+                          <span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] uppercase">
+                            {f.severity}
+                          </span>
+                        </div>
                         <div className="mt-0.5 break-words text-[11px] opacity-90">{f.message}</div>
                       </li>
                     ))}
@@ -409,44 +496,43 @@ export function ManifestLinter() {
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
-function MiniCheck({
+function AuditCheckRow({
   label,
-  ok,
-  warn,
-  bad,
-  text,
+  detail,
+  tone,
 }: {
   label: string;
-  ok: boolean;
-  warn?: boolean;
-  bad?: boolean;
-  text: string;
+  detail: string;
+  tone: 'ok' | 'warn' | 'bad';
 }) {
-  const isBad = bad ?? (!ok && !warn);
   return (
-    <div className="min-w-0 rounded-2xl border border-[#ECECE7] bg-[#FAFAF8] p-3">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
-        {label}
-      </div>
-      <div className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-xs font-bold">
-        {isBad ? (
-          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-        ) : warn ? (
+    <motion.div
+      variants={fadeUpVariants}
+      transition={TRANSITION_ENTER}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] px-3 py-2 text-xs"
+    >
+      <div className="flex items-center gap-2 font-semibold text-[#0C0F14]">
+        {tone === 'ok' ? (
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+        ) : tone === 'warn' ? (
           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
         ) : (
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+          <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
         )}
-        <span
-          className={`truncate ${isBad ? 'text-rose-800' : warn ? 'text-amber-800' : 'text-emerald-800'}`}
-        >
-          {text}
-        </span>
+        <span>{label}</span>
       </div>
-    </div>
+      <span
+        className={`font-mono text-[11px] font-semibold ${
+          tone === 'ok' ? 'text-emerald-800' : tone === 'warn' ? 'text-amber-800' : 'text-rose-800'
+        }`}
+      >
+        {detail}
+      </span>
+    </motion.div>
   );
 }

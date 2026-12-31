@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { MotionConfig } from 'motion/react';
 import {
   BrowserTofuStore,
   DEFAULT_HOST_POLICY,
@@ -9,19 +10,23 @@ import {
   type TofuPinRecord,
 } from '@agentgate/runtime';
 import { Header, type ActiveTab } from './components/Header';
+import { HeroSection } from './components/HeroSection';
 import { LiveShieldStage } from './components/LiveShieldStage';
 import { AgentChatSection } from './components/AgentChatSection';
 import { ManifestLinter } from './components/ManifestLinter';
 import { AuditReceiptLedger } from './components/AuditReceiptLedger';
 import { ExtensionAndSdk } from './components/ExtensionAndSdk';
 import { PolicyDrawer } from './components/PolicyDrawer';
+import { Footer } from './components/Footer';
+import { ToastProvider } from './components/Toast';
 
-export default function App() {
+function AppShell() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('shield');
   const [policy, setPolicy] = useState<HostPolicy>(DEFAULT_HOST_POLICY);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [receipts, setReceipts] = useState<AuditReceipt[]>(() => loadAuditReceipts());
   const [tofuPins, setTofuPins] = useState<TofuPinRecord[]>([]);
+  const [rogueTriggerNonce, setRogueTriggerNonce] = useState(0);
 
   const tofuStore = useMemo(() => new BrowserTofuStore(), []);
 
@@ -47,8 +52,20 @@ export default function App() {
     setReceipts([]);
   };
 
+  const handleWatchBlockRogue = () => {
+    setActiveTab('shield');
+    setRogueTriggerNonce((n) => n + 1);
+    window.setTimeout(() => {
+      document.getElementById('workbench')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden">
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden">
+      {/* Subtle drifting ambient emerald radial glow + porcelain paper grain */}
+      <div className="ambient-glow" aria-hidden="true" />
+      <div className="grain-overlay" aria-hidden="true" />
+
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -57,32 +74,20 @@ export default function App() {
         onOpenPolicy={() => setPolicyOpen(true)}
       />
 
-      <main className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-3 py-6 sm:px-6 sm:py-8">
+      <main className="relative z-10 mx-auto w-full max-w-6xl min-w-0 flex-1 px-3 py-6 sm:px-6 sm:py-8">
         {/* Keep landing view mounted so the booted Open Agentic Web runtime stays alive across tab switches */}
-        <div className={activeTab === 'shield' ? 'space-y-7' : 'hidden'}>
-          <section className="mx-auto max-w-4xl text-center">
-            <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#E5E5E0] bg-white px-3 py-1 text-[11px] font-semibold text-[#5A6270] shadow-2xs">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-              Open Agentic Web • WWAW MVP 0.3 • Browser Extension &amp; SDK
-            </div>
-            <h1 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0C0F14] sm:text-5xl">
-              Trust every AI agent{' '}
-              <span className="font-serif-editorial font-normal italic text-emerald-700">
-                before
-              </span>{' '}
-              it acts.
-            </h1>
-            <p className="mx-auto mt-2.5 max-w-2xl text-xs text-[#5A6270] sm:text-[15px]">
-              A browser-native shield that verifies manifests, blocks prompt injection, and stops
-              key-swap rug-pulls — with a zero-key workbench and live BYOK auditor agent.
-            </p>
-          </section>
+        <div className={activeTab === 'shield' ? 'space-y-8' : 'hidden'}>
+          <HeroSection
+            onWatchBlockRogue={handleWatchBlockRogue}
+            onAuditAnySite={() => setActiveTab('auditor')}
+          />
 
           <LiveShieldStage
             policy={policy}
             tofuStore={tofuStore}
             onReceiptIssued={handleReceiptIssued}
             onPinsUpdated={() => void refreshPins()}
+            rogueTriggerNonce={rogueTriggerNonce}
           />
 
           <AgentChatSection />
@@ -90,31 +95,16 @@ export default function App() {
 
         {activeTab === 'auditor' && <ManifestLinter />}
         {activeTab === 'receipts' && (
-          <AuditReceiptLedger receipts={receipts} onClearReceipts={handleClearReceipts} />
+          <AuditReceiptLedger
+            receipts={receipts}
+            onClearReceipts={handleClearReceipts}
+            onRunDemo={handleWatchBlockRogue}
+          />
         )}
         {activeTab === 'install' && <ExtensionAndSdk />}
       </main>
 
-      <footer className="border-t border-[#E6E6E1] px-4 py-4 text-center text-xs text-[#8A92A0]">
-        AgentGate • MIT Open Source •{' '}
-        <a
-          href="/agent-manifest.json"
-          target="_blank"
-          rel="noreferrer"
-          className="font-mono underline-offset-2 hover:text-[#0C0F14] hover:underline"
-        >
-          /agent-manifest.json
-        </a>{' '}
-        •{' '}
-        <a
-          href="/.well-known/agentgate-key.json"
-          target="_blank"
-          rel="noreferrer"
-          className="font-mono underline-offset-2 hover:text-[#0C0F14] hover:underline"
-        >
-          /.well-known/agentgate-key.json
-        </a>
-      </footer>
+      <Footer />
 
       <PolicyDrawer
         open={policyOpen}
@@ -125,5 +115,15 @@ export default function App() {
         onClearPins={() => void handleClearPins()}
       />
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <MotionConfig reducedMotion="user">
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </MotionConfig>
   );
 }
