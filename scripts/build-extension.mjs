@@ -37,19 +37,30 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crc]);
 }
 
-function generateGatekeeperIconPng(size) {
+function generateGatekeeperIconPng(size, paddingRatio = 0) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
-  const cx = (size - 1) / 2;
+  const scale = 1 - paddingRatio * 2;
 
   // Normalized geometry in [0, 1] space: arch + dark doorway + 2 bright white eyes
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
     raw[rowStart] = 0;
-    const ny = (y + 0.5) / size;
+    const rawNy = (y + 0.5) / size;
+    const ny = (rawNy - paddingRatio) / scale;
 
     for (let x = 0; x < size; x++) {
       const idx = rowStart + 1 + x * 4;
-      const nx = (x + 0.5) / size;
+      const rawNx = (x + 0.5) / size;
+      const nx = (rawNx - paddingRatio) / scale;
+
+      if (nx < 0 || nx > 1 || ny < 0 || ny > 1) {
+        raw[idx] = 0;
+        raw[idx + 1] = 0;
+        raw[idx + 2] = 0;
+        raw[idx + 3] = 0;
+        continue;
+      }
+
       const dx = nx - 0.5;
 
       // Outer emerald arch (semicircle top centered at y=0.44, r=0.42 + legs down to y=0.90)
@@ -121,9 +132,6 @@ function generateGatekeeperIconPng(size) {
     }
   }
 
-  // Keep lint happy on unused cx
-  void cx;
-
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
@@ -142,16 +150,18 @@ function generateGatekeeperIconPng(size) {
   ]);
 }
 
-for (const sz of [16, 48, 128]) {
-  fs.writeFileSync(path.join(ICONS_DIR, `icon${sz}.png`), generateGatekeeperIconPng(sz));
-}
+// 16px and 48px fill the frame for toolbar sharpness; 128px adds ~16px transparent padding (12.5%) per Chrome Web Store icon guidelines.
+fs.writeFileSync(path.join(ICONS_DIR, 'icon16.png'), generateGatekeeperIconPng(16, 0));
+fs.writeFileSync(path.join(ICONS_DIR, 'icon48.png'), generateGatekeeperIconPng(48, 0.04));
+fs.writeFileSync(path.join(ICONS_DIR, 'icon128.png'), generateGatekeeperIconPng(128, 16 / 128));
 // Also generate simplified 32px favicon PNG
-fs.writeFileSync(path.join(ROOT, 'public', 'favicon.png'), generateGatekeeperIconPng(32));
+fs.writeFileSync(path.join(ROOT, 'public', 'favicon.png'), generateGatekeeperIconPng(32, 0.02));
 
 // 3. Pure-Node standard ZIP archive builder -> public/agentgate-extension.zip
 function collectFiles(dir, base = '') {
   const entries = [];
   for (const name of fs.readdirSync(dir)) {
+    if (name === '.DS_Store' || name.startsWith('.') || name.endsWith('.map')) continue;
     const full = path.join(dir, name);
     const rel = base ? `${base}/${name}` : name;
     if (fs.statSync(full).isDirectory()) {

@@ -2,10 +2,10 @@
   "manifest_version": 3,
   "name": "AgentGate — Open Agentic Web Trust Shield",
   "short_name": "AgentGate",
-  "version": "1.0.0",
-  "description": "Zero-dependency Web Crypto firewall that verifies agent-manifest.json, stops TOFU rug-pulls, and blocks prompt injection across the Open Agentic Web.",
+  "version": "1.1.0",
+  "description": "Checks AI agent websites before your agent trusts them: verifies signed manifests, pins keys, and flags prompt injection.",
   "permissions": ["activeTab", "storage"],
-  "host_permissions": [
+  "optional_host_permissions": [
     "https://*/*",
     "http://localhost/*",
     "http://127.0.0.1/*"

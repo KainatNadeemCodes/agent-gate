@@ -1,6 +1,10 @@
 const contentEl = document.getElementById('content');
 const rescanBtn = document.getElementById('rescanBtn');
 const clearPinsBtn = document.getElementById('clearPinsBtn');
+const autoCheckToggle = document.getElementById('autoCheckToggle');
+const autoCheckHint = document.getElementById('autoCheckHint');
+
+const AUTO_CHECK_PERMS = { origins: ['https://*/*'] };
 
 function escapeHtml(str) {
   return String(str)
@@ -25,7 +29,7 @@ function renderResult(res) {
     contentEl.innerHTML = `
       <div class="empty">
         <strong>No Open Agentic Manifest Detected</strong>
-        <div>${escapeHtml(res?.origin || 'This page')} does not publish <code>/agent-manifest.json</code> or <code>/.well-known/agent-manifest.json</code>.</div>
+        <div>${escapeHtml(res?.origin || 'This page')} does not publish <code>agent-manifest.json</code> or <code>/.well-known/agent-manifest.json</code>.</div>
       </div>
     `;
     return;
@@ -79,7 +83,7 @@ function renderResult(res) {
         <span>${d.inspection.hygieneScore}</span>
         <span class="score-sub">trust</span>
       </div>
-      <div>
+      <div class="hero-meta">
         <span class="verdict-pill ${tone}">${verdictLabel}</span>
         <div class="agent-title">${escapeHtml(d.agentName)}</div>
         <div class="origin-text">${escapeHtml(d.origin)}</div>
@@ -112,6 +116,40 @@ function renderResult(res) {
   `;
 }
 
+function updateToggleUi(enabled) {
+  autoCheckToggle.checked = enabled;
+  autoCheckHint.textContent = enabled
+    ? 'Auto-scanning HTTPS sites on load'
+    : 'Manual check on click only';
+}
+
+async function syncAutoCheckPermission() {
+  try {
+    const granted = await chrome.permissions.contains(AUTO_CHECK_PERMS);
+    updateToggleUi(granted);
+  } catch {
+    updateToggleUi(false);
+  }
+}
+
+autoCheckToggle.addEventListener('change', async () => {
+  if (autoCheckToggle.checked) {
+    try {
+      const granted = await chrome.permissions.request(AUTO_CHECK_PERMS);
+      updateToggleUi(granted);
+    } catch {
+      updateToggleUi(false);
+    }
+  } else {
+    try {
+      await chrome.permissions.remove(AUTO_CHECK_PERMS);
+    } catch {
+      // Ignore if already removed
+    }
+    await syncAutoCheckPermission();
+  }
+});
+
 async function runScan() {
   contentEl.innerHTML = '<div class="loading">Verifying via Web Crypto...</div>';
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -133,4 +171,5 @@ clearPinsBtn.addEventListener('click', async () => {
   await runScan();
 });
 
+void syncAutoCheckPermission();
 void runScan();

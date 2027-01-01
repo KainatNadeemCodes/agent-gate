@@ -7,6 +7,7 @@ import {
 
 const PIN_KEY = 'agentgate_ext_tofu_pins_v1';
 const TAB_CACHE_PREFIX = 'agentgate_tab_';
+const AUTO_CHECK_ORIGINS = ['https://*/*'];
 
 class ChromeStorageTofuStore {
   async _readAll() {
@@ -56,6 +57,16 @@ class ChromeStorageTofuStore {
 
 const tofuStore = new ChromeStorageTofuStore();
 
+async function writeTabCache(tabId, value) {
+  const storage = chrome.storage.session || chrome.storage.local;
+  await storage.set({ [`${TAB_CACHE_PREFIX}${tabId}`]: value });
+}
+
+async function removeTabCache(tabId) {
+  const storage = chrome.storage.session || chrome.storage.local;
+  await storage.remove(`${TAB_CACHE_PREFIX}${tabId}`);
+}
+
 async function setBadge(tabId, verdict) {
   if (!verdict) {
     await chrome.action.setBadgeText({ tabId, text: '' });
@@ -74,12 +85,18 @@ async function setBadge(tabId, verdict) {
 }
 
 export async function scanTab(tabId, url) {
-  if (!url || (!url.startsWith('https://') && !url.startsWith('http://localhost') && !url.startsWith('http://127.0.0.1'))) {
+  if (
+    !url ||
+    (!url.startsWith('https://') &&
+      !url.startsWith('http://localhost') &&
+      !url.startsWith('http://127.0.0.1'))
+  ) {
     await setBadge(tabId, null);
     return { status: 'UNSUPPORTED_ORIGIN', origin: url || '' };
   }
 
-  const origin = new URL(url).origin;
+  const parsedUrl = new URL(url);
+  const origin = parsedUrl.origin;
 
   try {
     const bundle = await fetchAgentBundle(url);
@@ -105,7 +122,7 @@ export async function scanTab(tabId, url) {
       manifest: bundle.manifest,
       scannedAt: new Date().toISOString(),
     };
-    await chrome.storage.local.set({ [`${TAB_CACHE_PREFIX}${tabId}`]: result });
+    await writeTabCache(tabId, result);
     return result;
   } catch {
     await setBadge(tabId, null);
@@ -114,15 +131,33 @@ export async function scanTab(tabId, url) {
       origin,
       scannedAt: new Date().toISOString(),
     };
-    await chrome.storage.local.set({ [`${TAB_CACHE_PREFIX}${tabId}`]: result });
+    await writeTabCache(tabId, result);
     return result;
   }
 }
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'complete' && tab.url) {
-    void scanTab(tabId, tab.url);
+async function hasAutoCheckPermission() {
+  try {
+    return await chrome.permissions.contains({ origins: AUTO_CHECK_ORIGINS });
+  } catch {
+    return false;
   }
+}
+
+// Only auto-scan tabs in the background if the user explicitly opted in
+// via the popup's "Auto-check every site I visit" toggle.
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !tab.url) return;
+  void hasAutoCheckPermission().then((granted) => {
+    if (granted) {
+      void scanTab(tabId, tab.url);
+    }
+  });
+});
+
+// Clean up per-tab scan cache when a tab closes.
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void removeTabCache(tabId);
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
