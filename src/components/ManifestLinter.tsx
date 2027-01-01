@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Globe,
@@ -72,10 +72,25 @@ const DEFAULT_SAMPLE = JSON.stringify(
 
 const auditTofuStore = new BrowserTofuStore();
 
+function formatAuditedTarget(manifestUrl: string, fallbackUrl: string): string {
+  try {
+    const parsed = new URL(manifestUrl);
+    const cleanedPath = parsed.pathname
+      .replace(/\/\.well-known\/agent-manifest\.json$/i, '')
+      .replace(/\/agent-manifest\.json$/i, '')
+      .replace(/\/+$/, '');
+    return `${parsed.host}${cleanedPath}`;
+  } catch {
+    return fallbackUrl.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  }
+}
+
 export function ManifestLinter() {
   const { showToast } = useToast();
+  const fetchSeqRef = useRef(0);
   const [urlInput, setUrlInput] = useState('https://montbaga.github.io/agent-customs/');
   const [loadedOrigin, setLoadedOrigin] = useState('https://example.org');
+  const [auditedLabel, setAuditedLabel] = useState<string | null>('Sample manifest (local)');
   const [wellKnownKeyJwk, setWellKnownKeyJwk] = useState<JsonWebKey | null>(null);
   const [jsonText, setJsonText] = useState(DEFAULT_SAMPLE);
   const [networkGraph, setNetworkGraph] = useState<NetworkGraph | null>(null);
@@ -93,6 +108,17 @@ export function ManifestLinter() {
 
   useEffect(() => {
     let cancelled = false;
+    if (!jsonText.trim()) {
+      setParseError(null);
+      setInspection(null);
+      setComputedHash('');
+      setSigStatus('MISSING');
+      setKeyPinStatus('UNCHECKED');
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const analyze = async () => {
       try {
         const parsed = JSON.parse(jsonText) as AgentManifest;
@@ -100,7 +126,7 @@ export function ManifestLinter() {
         const result = inspectManifest(parsed, networkGraph);
         const hash = await computeManifestHash(parsed);
         const verification = await verifyManifest(parsed, {
-          origin: loadedOrigin,
+          origin: loadedOrigin || 'https://custom.local',
           wellKnownKeyJwk,
           tofuStore: auditTofuStore,
           autoPinTofu: false,
@@ -115,6 +141,9 @@ export function ManifestLinter() {
         if (!cancelled) {
           setParseError(err instanceof Error ? err.message : 'Invalid JSON');
           setInspection(null);
+          setComputedHash('');
+          setSigStatus('MISSING');
+          setKeyPinStatus('UNCHECKED');
         }
       }
     };
@@ -125,27 +154,46 @@ export function ManifestLinter() {
   }, [jsonText, loadedOrigin, networkGraph, wellKnownKeyJwk]);
 
   const handleFetchUrl = async (targetUrl?: string) => {
-    const url = targetUrl ?? urlInput;
+    const url = (targetUrl ?? urlInput).trim();
+    if (!url) return;
+    const reqId = ++fetchSeqRef.current;
     setUrlInput(url);
     setFetching(true);
     setFetchError(null);
     setSignBanner(null);
+    setParseError(null);
     try {
       const bundle = await fetchAgentBundle(url);
+      if (reqId !== fetchSeqRef.current) return;
+      const targetLabel = formatAuditedTarget(bundle.manifestUrl, url);
       setLoadedOrigin(bundle.origin);
+      setAuditedLabel(targetLabel);
       setWellKnownKeyJwk(bundle.wellKnownKeyJwk ?? null);
       setJsonText(JSON.stringify(bundle.manifest, null, 2));
       setNetworkGraph(bundle.networkGraph ?? null);
       setAuditNonce((n) => n + 1);
-      showToast(`Audited ${bundle.origin}`, 'success');
+      showToast(`Audited ${targetLabel}`, 'success');
     } catch (err) {
+      if (reqId !== fetchSeqRef.current) return;
+      setJsonText('');
+      setInspection(null);
+      setComputedHash('');
+      setSigStatus('MISSING');
+      setKeyPinStatus('UNCHECKED');
+      setNetworkGraph(null);
+      setLoadedOrigin('');
+      setWellKnownKeyJwk(null);
+      setAuditedLabel(null);
+      setParseError(null);
       setFetchError(
         err instanceof Error
           ? err.message
           : 'Failed to fetch manifest. Remote sites must serve Access-Control-Allow-Origin: *.'
       );
     } finally {
-      setFetching(false);
+      if (reqId === fetchSeqRef.current) {
+        setFetching(false);
+      }
     }
   };
 
@@ -269,9 +317,8 @@ export function ManifestLinter() {
           </div>
           <button
             type="button"
-            disabled={fetching}
             onClick={() => void handleFetchUrl()}
-            className="ag-btn inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#0C0F14] px-6 py-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+            className="ag-btn inline-flex shrink-0 items-center justify-center gap-2 rounded-full bg-[#0C0F14] px-6 py-3 text-xs font-bold text-white hover:bg-emerald-700"
           >
             {fetching ? 'Auditing…' : 'Audit Live URL'}
           </button>
@@ -329,22 +376,29 @@ export function ManifestLinter() {
         variants={fadeUpVariants}
         className="grid min-w-0 gap-5 lg:grid-cols-[1.05fr_0.95fr]"
       >
-        <div className="porcelain-card flex min-w-0 flex-col rounded-3xl p-4 sm:p-5">
+        <div
+          className={`porcelain-card flex min-w-0 flex-col rounded-3xl p-4 transition-opacity sm:p-5 ${
+            fetching ? 'opacity-50' : 'opacity-100'
+          }`}
+          aria-busy={fetching}
+        >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="font-mono text-xs font-bold text-[#0C0F14]">agent-manifest.json</span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
+                disabled={!jsonText.trim() || fetching}
                 onClick={handleSign}
-                className="ag-btn inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                className="ag-btn inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-40"
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 Sign (ECDSA)
               </button>
               <button
                 type="button"
+                disabled={!jsonText.trim() || fetching}
                 onClick={() => void handleCopy()}
-                className="ag-btn inline-flex items-center gap-1 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#374151] hover:border-[#0C0F14]"
+                className="ag-btn inline-flex items-center gap-1 rounded-full border border-[#E2E2DC] bg-white px-3 py-1.5 text-xs font-semibold text-[#374151] hover:border-[#0C0F14] disabled:opacity-40"
               >
                 {copied ? (
                   <Check className="h-3.5 w-3.5 text-emerald-600" />
@@ -355,8 +409,9 @@ export function ManifestLinter() {
               </button>
               <button
                 type="button"
+                disabled={!jsonText.trim() || fetching}
                 onClick={handleDownload}
-                className="ag-btn rounded-full border border-[#E2E2DC] bg-white p-1.5 text-[#374151] hover:border-[#0C0F14]"
+                className="ag-btn rounded-full border border-[#E2E2DC] bg-white p-1.5 text-[#374151] hover:border-[#0C0F14] disabled:opacity-40"
                 title="Download signed agent-manifest.json"
               >
                 <Download className="h-3.5 w-3.5" />
@@ -374,12 +429,20 @@ export function ManifestLinter() {
           <textarea
             value={jsonText}
             onChange={(e) => {
-              setJsonText(e.target.value);
+              const next = e.target.value;
+              setJsonText(next);
               setSignBanner(null);
+              if (next.trim()) {
+                setFetchError(null);
+                setAuditedLabel((prev) => prev ?? 'Custom pasted JSON');
+              } else {
+                setAuditedLabel(null);
+              }
             }}
+            placeholder="Nothing audited yet: enter a URL or pick a site above, or paste agent-manifest.json here."
             spellCheck={false}
             rows={18}
-            className="w-full flex-1 rounded-2xl border border-[#E6E6E1] bg-[#FAFAF8] p-3.5 font-mono text-xs leading-relaxed text-[#111827] focus:border-[#0C0F14] focus:bg-white focus:outline-none sm:p-4"
+            className="w-full flex-1 rounded-2xl border border-[#E6E6E1] bg-[#FAFAF8] p-3.5 font-mono text-xs leading-relaxed text-[#111827] placeholder:font-sans placeholder:text-[#8A92A0] focus:border-[#0C0F14] focus:bg-white focus:outline-none sm:p-4"
           />
           {parseError && (
             <p className="mt-2 font-mono text-xs text-rose-600">JSON Error: {parseError}</p>
@@ -415,7 +478,9 @@ export function ManifestLinter() {
                   animKey={auditNonce}
                 />
                 <div className="min-w-0">
-                  <h3 className="text-base font-bold text-[#0C0F14]">Static Security Audit</h3>
+                  <h3 className="break-words text-base font-bold text-[#0C0F14]">
+                    {auditedLabel ? `Audit of ${auditedLabel}` : 'Static Security Audit'}
+                  </h3>
                   <p className="mt-0.5 text-xs text-[#6B7280]">
                     WWAW MVP §3.3 linter • non-LLM prompt-injection &amp; key-pinning check
                   </p>
@@ -503,8 +568,16 @@ export function ManifestLinter() {
               </div>
             </>
           ) : (
-            <div className="py-12 text-center text-xs text-[#8A92A0]">
-              Fix JSON syntax to see live audit metrics.
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#E2E2DC] bg-[#FAFAF8] px-6 py-14 text-center">
+              <Globe className="mb-3 h-7 w-7 text-[#9CA3AF]" />
+              <p className="text-sm font-bold text-[#0C0F14]">
+                {parseError ? 'Fix JSON syntax to see live audit metrics' : 'Nothing audited yet'}
+              </p>
+              <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#6B7280]">
+                {parseError
+                  ? 'Correct the JSON syntax in the editor to re-run the WWAW §3.3 security audit.'
+                  : 'Enter a URL or pick a site above, or paste any agent-manifest.json on the left.'}
+              </p>
             </div>
           )}
         </div>
