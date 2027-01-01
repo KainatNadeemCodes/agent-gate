@@ -37,13 +37,14 @@ Other Open Agentic Websites can call `https://agent-gate-five.vercel.app/agentga
 
 ## Linked Partner Sites
 
-`agentgate_auditor` links to five complementary Open Agentic Web partner networks (`peer_policy.mode: "closed"`, allowlisted in `allowed_peers`):
+`agentgate_auditor` links to six complementary Open Agentic Web partner networks (`peer_policy.mode: "closed"`, allowlisted in `allowed_peers`):
 
 - **Agent Atlas** — `https://agent-atlas-phi.vercel.app/agent_atlas` (open agentic website directory & spec conformance lookup)
 - **Pinned** — `https://kaushik-srinivasan.github.io/pinned/pinned_index` (lock-file vetting reports & historical change feed)
 - **Agent Customs** — `https://montbaga.github.io/agent-customs/agent_customs` (second-opinion passport-control inspection & network comparison)
 - **AblePath Vault** — `https://ablepath-vault.pages.dev/ablepath_vault` (bidirectional zero-PHI workplace accommodation & minimal-disclosure partner)
 - **AblePath Open-AT Commons** — `https://ablepath-commons.pages.dev/ablepath_commons` (open-hardware assistive-tech catalog)
+- **OxiTrust** — `https://oxitrust.vercel.app/oxitrust_gateway` (bidirectional manifest repair proposals & second-opinion threat scanning)
 
 How partner calls work in the visitor's browser:
 - Before any contact with a partner origin, the runtime displays a **consent card** naming the partner, its host, and the first 140 characters of the request. Selecting **Always allow** skips the consent card for that host until the page is reloaded.

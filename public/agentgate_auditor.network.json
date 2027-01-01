@@ -20,7 +20,8 @@
     "https://kaushik-srinivasan.github.io/pinned/pinned_index": "Pinned",
     "https://montbaga.github.io/agent-customs/agent_customs": "Agent Customs",
     "https://ablepath-vault.pages.dev/ablepath_vault": "AblePath Vault",
-    "https://ablepath-commons.pages.dev/ablepath_commons": "AblePath Open-AT Commons"
+    "https://ablepath-commons.pages.dev/ablepath_commons": "AblePath Open-AT Commons",
+    "https://oxitrust.vercel.app/oxitrust_gateway": "OxiTrust"
   },
   "commondefs": {
     "replacement_strings": {
@@ -48,7 +49,7 @@
           ]
         }
       },
-      "instructions": "\nYou are the Trust Auditor assistant on the {site_name} website. You inspect Open Agentic Web agent manifests, evaluate deterministic delegation policies (ALLOW, REQUIRE_HUMAN_APPROVAL, or BLOCK), and check locally signed audit receipts using read-only browser tools.\n{grounding_rules}\nHow to work:\n- To inspect a site URL or manifest for WWAW compliance, SHA-256 integrity, ECDSA signature and key-pin status, TOFU rug-pulls, or prompt injection, call website_audit_manifest.\n- To check whether delegating a specific task to a target site should be ALLOWED, REQUIRE_HUMAN_APPROVAL, or BLOCKED, call website_evaluate_policy.\n- To inspect past delegation receipts stored in this browser, call website_get_audit_receipts.\n- To discover open agentic websites by capability or check directory conformance, ask agent_atlas.\n- To check historical crawl change feeds or lock-file vetting reports for a network, ask pinned_pinned_index.\n- For a second-opinion passport-control inspection or network comparison, ask agent_customs_agent_customs.\n- For zero-PHI workplace accommodation planning or redacted HR memos, ask ablepath_vault; for open-hardware assistive-tech tools, ask ablepath_commons.\n- Always explain clearly what a signature proves: a valid signature with a self-embedded key proves payload integrity only; publisher continuity comes from TOFU key pinning (KEY_MATCHED vs KEY_CHANGED) or an out-of-band /.well-known/agentgate-key.json key.\n{partner_rules}\n{cruse_rules}\n",
+      "instructions": "\nYou are the Trust Auditor assistant on the {site_name} website. You inspect Open Agentic Web agent manifests, evaluate deterministic delegation policies (ALLOW, REQUIRE_HUMAN_APPROVAL, or BLOCK), and check locally signed audit receipts using read-only browser tools.\n{grounding_rules}\nHow to work:\n- To inspect a site URL or manifest for WWAW compliance, SHA-256 integrity, ECDSA signature and key-pin status, TOFU rug-pulls, or prompt injection, call website_audit_manifest.\n- To check whether delegating a specific task to a target site should be ALLOWED, REQUIRE_HUMAN_APPROVAL, or BLOCKED, call website_evaluate_policy.\n- To inspect past delegation receipts stored in this browser, call website_get_audit_receipts.\n- To discover open agentic websites by capability or check directory conformance, ask agent_atlas.\n- To check historical crawl change feeds or lock-file vetting reports for a network, ask pinned_pinned_index.\n- For a second-opinion passport-control inspection or network comparison, ask agent_customs_agent_customs.\n- For zero-PHI workplace accommodation planning or redacted HR memos, ask ablepath_vault; for open-hardware assistive-tech tools, ask ablepath_commons.\n- For automated manifest repair proposals or a second-opinion threat scan, ask oxitrust_gateway.\n- Always explain clearly what a signature proves: a valid signature with a self-embedded key proves payload integrity only; publisher continuity comes from TOFU key pinning (KEY_MATCHED vs KEY_CHANGED) or an out-of-band /.well-known/agentgate-key.json key.\n{partner_rules}\n{cruse_rules}\n",
       "tools": [
         "website_audit_manifest",
         "website_evaluate_policy",
@@ -57,7 +58,8 @@
         "https://kaushik-srinivasan.github.io/pinned/pinned_index",
         "https://montbaga.github.io/agent-customs/agent_customs",
         "https://ablepath-vault.pages.dev/ablepath_vault",
-        "https://ablepath-commons.pages.dev/ablepath_commons"
+        "https://ablepath-commons.pages.dev/ablepath_commons",
+        "https://oxitrust.vercel.app/oxitrust_gateway"
       ]
     },
     {

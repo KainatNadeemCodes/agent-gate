@@ -28,7 +28,8 @@
         "https://kaushik-srinivasan.github.io/pinned/pinned_index": "Pinned",
         "https://montbaga.github.io/agent-customs/agent_customs": "Agent Customs",
         "https://ablepath-vault.pages.dev/ablepath_vault": "AblePath Vault",
-        "https://ablepath-commons.pages.dev/ablepath_commons": "AblePath Open-AT Commons"
+        "https://ablepath-commons.pages.dev/ablepath_commons": "AblePath Open-AT Commons",
+        "https://oxitrust.vercel.app/oxitrust_gateway": "OxiTrust"
     },
 
     "commondefs": {
@@ -98,6 +99,7 @@ How to work:
 - To check historical crawl change feeds or lock-file vetting reports for a network, ask pinned_pinned_index.
 - For a second-opinion passport-control inspection or network comparison, ask agent_customs_agent_customs.
 - For zero-PHI workplace accommodation planning or redacted HR memos, ask ablepath_vault; for open-hardware assistive-tech tools, ask ablepath_commons.
+- For automated manifest repair proposals or a second-opinion threat scan, ask oxitrust_gateway.
 - Always explain clearly what a signature proves: a valid signature with a self-embedded key proves payload integrity only; publisher continuity comes from TOFU key pinning (KEY_MATCHED vs KEY_CHANGED) or an out-of-band /.well-known/agentgate-key.json key.
 {partner_rules}
 {cruse_rules}
@@ -110,7 +112,8 @@ How to work:
                 "https://kaushik-srinivasan.github.io/pinned/pinned_index",
                 "https://montbaga.github.io/agent-customs/agent_customs",
                 "https://ablepath-vault.pages.dev/ablepath_vault",
-                "https://ablepath-commons.pages.dev/ablepath_commons"
+                "https://ablepath-commons.pages.dev/ablepath_commons",
+                "https://oxitrust.vercel.app/oxitrust_gateway"
             ]
         }
     ]

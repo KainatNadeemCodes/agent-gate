@@ -31,7 +31,8 @@
     "https://kaushik-srinivasan.github.io",
     "https://montbaga.github.io",
     "https://ablepath-vault.pages.dev",
-    "https://ablepath-commons.pages.dev"
+    "https://ablepath-commons.pages.dev",
+    "https://oxitrust.vercel.app"
   ],
   "peer_policy": {
     "mode": "closed",
@@ -95,22 +96,22 @@
       "allowed_providers": []
     },
     "risk_tier": "low",
-    "manifest_sha256": "ad15e54cb48f501abe6d2b38e8ac7b69c5863f9de649c3c463dbd5a6c82e2608",
+    "manifest_sha256": "c81a3d76614045b2b47603bb1720cf87d1be08059d9420bd76b5fcddc34bbaa7",
     "signature": {
       "algorithm": "ECDSA-P256-SHA256",
-      "key_id": "agk_4ecbdc6aa529",
+      "key_id": "agk_edd90106f573",
       "public_key_jwk": {
         "key_ops": [
           "verify"
         ],
         "ext": true,
         "kty": "EC",
-        "x": "4UXTg5F9FfxQqoyiUX0T1orkMdv6bJ1wAAG-o0e0hgo",
-        "y": "j70VZtM1BUSdoNwSCOW8yWB1-9V41EZ_W9UdffmKOOk",
+        "x": "WjJesJhvmimef57pSzq2NQW2OeBUuTX7OvnZF4n7DHY",
+        "y": "y6onMPX7D29kuGcPMIJKY00SfdQjAFYxFe5VmBZpbXg",
         "crv": "P-256"
       },
-      "sig_base64": "IIdlyFPc9JlMYKj6T1hfc609hYBa51wZVnR0xHA37i0HZLOmA7cTfjoLrFm+GFY2wFjJkMlnihuWzVFFVN4qOA==",
-      "signed_at": "2027-01-01T18:16:06.816Z"
+      "sig_base64": "9HUX+GMdzAqSESYjz7tRCElbS65/PwLUKp+h32mCVawzfkARgZ5zY+wLOqzun6EvF+Mhff2eTaEqkrXj7UvJUw==",
+      "signed_at": "2027-01-01T18:29:31.543Z"
     }
   }
 }
