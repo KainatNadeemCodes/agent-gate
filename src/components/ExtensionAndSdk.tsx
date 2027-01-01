@@ -13,20 +13,23 @@ import {
 import { fadeUpVariants, staggerContainerVariants } from '../lib/motion';
 import { useToast } from './Toast';
 
+// Set this URL once published on the Chrome Web Store to reveal the direct store button.
+const CHROME_STORE_URL = '';
+
 const SDK_SNIPPET = `import {
   fetchAgentBundle,
   evaluateDelegation,
   BrowserTofuStore,
   DEFAULT_HOST_POLICY,
-} from '/runtime.js'; // 10.5 KB gzipped, zero deps
+} from '/runtime.js'; // 11.2 KB gzipped, zero deps
 
-const { origin, manifest, networkGraph } =
-  await fetchAgentBundle('https://partner.example');
+const { pinScope, manifest, networkGraph } =
+  await fetchAgentBundle('https://partner.example/app/');
 
 const decision = await evaluateDelegation(
   DEFAULT_HOST_POLICY,
   manifest,
-  { origin, taskDescription: 'Summarize docs', networkGraph },
+  { origin: pinScope, taskDescription: 'Summarize docs', networkGraph },
   { tofuStore: new BrowserTofuStore() }
 );
 // verdict -> 'ALLOW' | 'REQUIRE_HUMAN_APPROVAL' | 'BLOCK'`;
@@ -63,9 +66,10 @@ export function ExtensionAndSdk() {
             Add AgentGate to Your Browser
           </h2>
           <p className="mt-1.5 text-sm text-[#5A6270]">
-            Auto-scans every visited site&apos;s{' '}
-            <code className="font-mono text-xs">agent-manifest.json</code>, lights up your toolbar
-            badge, and stops key-swap rug-pulls in real time.
+            Click the toolbar icon to verify any site&apos;s{' '}
+            <code className="font-mono text-xs">agent-manifest.json</code> (including subpath sites
+            on GitHub Pages), pin signing keys per folder, and optionally enable automatic
+            background checks.
           </p>
 
           {/* Browser-Frame Mockup of the Real Extension Popup */}
@@ -114,9 +118,9 @@ export function ExtensionAndSdk() {
               className="absolute bottom-4 left-[19px] top-4 w-px bg-[#E5E5E0]"
             />
             {[
-              ['1', 'Download & unzip', 'agentgate-extension.zip (16.9 KB Manifest V3 bundle).'],
+              ['1', 'Download & unzip', 'agentgate-extension.zip (19.7 KB Manifest V3 v1.1.0 bundle).'],
               ['2', 'Open Extensions', 'Go to chrome://extensions or edge://extensions and toggle Developer mode.'],
-              ['3', 'Load unpacked', 'Select the unzipped folder — your toolbar shield activates on every WWAW site.'],
+              ['3', 'Load unpacked', 'Select the unzipped folder — click the toolbar shield on any site, or enable auto-check in the popup.'],
             ].map(([num, title, desc]) => (
               <li key={num} className="relative flex items-start gap-3">
                 <span className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0C0F14] font-mono text-[11px] font-bold text-white ring-4 ring-white">
@@ -132,6 +136,17 @@ export function ExtensionAndSdk() {
         </div>
 
         <div className="mt-6 flex flex-wrap items-center gap-2.5">
+          {CHROME_STORE_URL && (
+            <a
+              href={CHROME_STORE_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="ag-btn inline-flex items-center gap-2 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Chrome className="h-4 w-4" />
+              Chrome Web Store
+            </a>
+          )}
           <a
             href="/agentgate-extension.zip"
             download="agentgate-extension.zip"
@@ -141,9 +156,15 @@ export function ExtensionAndSdk() {
             <Download className="h-4 w-4" />
             Download Extension (.zip)
           </a>
+          <a
+            href="/privacy.html"
+            className="inline-flex items-center gap-1 rounded-full border border-[#E2E2DC] bg-white px-3.5 py-2 text-xs font-semibold text-[#374151] transition hover:border-[#0C0F14] hover:text-[#0C0F14]"
+          >
+            Privacy Policy
+          </a>
           <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#6B7280]">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-            Powered by runtime.js (10.5 KB)
+            Powered by runtime.js (11.2 KB)
           </span>
         </div>
       </motion.div>

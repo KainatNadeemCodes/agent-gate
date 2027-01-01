@@ -68,10 +68,40 @@ npm run sign:manifests    # Re-signs manifests & publishes /.well-known/agentgat
 npm run dev               # Launches local dev server
 ```
 
-### Install the Browser Extension (Chrome / Edge / Brave)
-1. Download `/agentgate-extension.zip` from the **Extension & SDK** tab (or build `extension/` locally with `npm run build`).
+## Install
+
+### Chrome Web Store
+*(Store listing ready in `store/STORE_LISTING.md` — direct Chrome Web Store link will be added once store review completes.)*
+
+### Load Unpacked (Chrome / Edge / Brave — Works Immediately)
+1. Download `/agentgate-extension.zip` (19.7 KB Manifest V3 v1.1.0 bundle) from the **Extension & SDK** tab, or run `npm run build` locally to build `extension/`.
 2. Open `chrome://extensions` or `edge://extensions` and enable **Developer mode**.
-3. Click **Load unpacked** and select the unzipped `extension/` folder.
+3. Click **Load unpacked** and select the unzipped folder (`manifest.json` is at the archive root).
+4. Click the AgentGate toolbar icon on any HTTPS site (including subpath sites like `*.github.io/<repo>/`) to scan on demand, or toggle **Auto-check every site I visit** inside the popup to grant optional background scanning.
+
+## Privacy
+
+AgentGate runs 100% client-side with zero AgentGate backend servers, zero analytics, and zero tracking. Read the full static privacy policy at [`/privacy.html`](https://agent-gate-five.vercel.app/privacy.html) ([`public/privacy.html`](public/privacy.html)).
+
+## Security Headers
+
+HTML and application responses served from Vercel (`vercel.json`) enforce strict browser security headers:
+- **`Content-Security-Policy`**: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; frame-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
+  - `connect-src https:` allows browser-native auditing of any Open Agentic Website and direct BYOK calls to visitor-selected LLM routers.
+  - `frame-src 'self' https:` allows loading partner sites' read-only Action Bridge iframes after visitor consent.
+- **`X-Content-Type-Options`**: `nosniff`
+- **`X-Frame-Options`**: `DENY`
+- **`Referrer-Policy`**: `strict-origin-when-cross-origin`
+- **`Permissions-Policy`**: `camera=(), microphone=(), geolocation=(), payment=()`
+- **Scoped exceptions**: `/runtime/sandbox-worker.js` retains only its own strict worker CSP (`default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'`), and `/bridge/*` uses a dedicated bridge CSP with `frame-ancestors *` (and no `X-Frame-Options: DENY`) so peer Open Agentic Websites can frame AgentGate's read-only Action Bridge.
+
+## Changelog
+
+### v1.1.0
+- Fixed **Audit URL** stale state after failed fetches, added race-condition request-ID guarding, and named the audited URL in the report heading.
+- Added **subpath manifest walk-up discovery** (handles GitHub Pages `*.github.io/<repo>/` and deep file paths, up to 5 levels + `/.well-known/agent-manifest.json`) and **folder-scoped TOFU key/hash pins** with automatic migration of legacy bare-origin pins.
+- Added bridge-safe **CSP and browser security headers** in `vercel.json`.
+- Upgraded the browser extension to **v1.1.0** for Chrome Web Store launch: 121-char store description, `optional_host_permissions` with an opt-in auto-check popup toggle, `chrome.storage.session` per-tab cache with `tabs.onRemoved` cleanup, padded 128px store icon, static `/privacy.html`, and complete `store/` listing pack.
 
 ## Running the Official Stage 1 Conformance Check
 

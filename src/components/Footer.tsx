@@ -55,6 +55,12 @@ export function Footer() {
             Spec
             <ExternalLink className="h-3 w-3 opacity-60" />
           </a>
+          <a
+            href="/privacy.html"
+            className="inline-flex items-center gap-1 font-medium text-[#374151] transition hover:text-[#0C0F14]"
+          >
+            Privacy
+          </a>
         </div>
 
         {/* Column 3: Challenge Credit */}
