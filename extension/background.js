@@ -2,6 +2,7 @@ import {
   DEFAULT_HOST_POLICY,
   evaluateDelegation,
   fetchAgentBundle,
+  normalizePinScope,
 } from './runtime.js';
 
 const PIN_KEY = 'agentgate_ext_tofu_pins_v1';
@@ -10,22 +11,37 @@ const TAB_CACHE_PREFIX = 'agentgate_tab_';
 class ChromeStorageTofuStore {
   async _readAll() {
     const res = await chrome.storage.local.get(PIN_KEY);
-    return res[PIN_KEY] || {};
+    const raw = res[PIN_KEY] || {};
+    let changed = false;
+    const migrated = {};
+    for (const [k, rec] of Object.entries(raw)) {
+      const norm = normalizePinScope(rec?.origin || k);
+      if (norm !== k || rec?.origin !== norm) changed = true;
+      migrated[norm] = { ...rec, origin: norm };
+    }
+    if (changed) {
+      await this._writeAll(migrated);
+    }
+    return migrated;
   }
   async _writeAll(all) {
     await chrome.storage.local.set({ [PIN_KEY]: all });
   }
   async get(origin) {
     const all = await this._readAll();
-    return all[origin] ?? null;
+    const key = normalizePinScope(origin);
+    return all[key] ?? all[origin] ?? null;
   }
   async set(record) {
     const all = await this._readAll();
-    all[record.origin] = record;
+    const key = normalizePinScope(record.origin);
+    all[key] = { ...record, origin: key };
     await this._writeAll(all);
   }
   async delete(origin) {
     const all = await this._readAll();
+    const key = normalizePinScope(origin);
+    delete all[key];
     delete all[origin];
     await this._writeAll(all);
   }
@@ -66,13 +82,15 @@ export async function scanTab(tabId, url) {
   const origin = new URL(url).origin;
 
   try {
-    const bundle = await fetchAgentBundle(origin);
+    const bundle = await fetchAgentBundle(url);
+    const pinScope = bundle.pinScope || origin;
     const decision = await evaluateDelegation(
       DEFAULT_HOST_POLICY,
       bundle.manifest,
       {
-        origin,
-        taskDescription: `Browser visit audit for ${origin}`,
+        origin: pinScope,
+        taskDescription: `Browser visit audit for ${pinScope}`,
+        wellKnownKeyJwk: bundle.wellKnownKeyJwk ?? null,
         networkGraph: bundle.networkGraph ?? null,
       },
       { tofuStore, autoPinTofu: true }
@@ -81,7 +99,7 @@ export async function scanTab(tabId, url) {
     await setBadge(tabId, decision.verdict);
     const result = {
       status: 'FOUND',
-      origin,
+      origin: pinScope,
       manifestUrl: bundle.manifestUrl,
       decision,
       manifest: bundle.manifest,

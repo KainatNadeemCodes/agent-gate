@@ -1,18 +1,64 @@
+import { normalizePinScope } from './tofu';
 import type { AgentManifest, NetworkGraph } from './types';
 
 export interface FetchedAgentBundle {
   manifestUrl: string;
   origin: string;
+  /** Folder-scoped TOFU pin key (`origin + folder/` of `manifestUrl`). */
+  pinScope: string;
   manifest: AgentManifest;
   networkUrl?: string;
   networkGraph?: NetworkGraph | null;
   wellKnownKeyJwk?: JsonWebKey | null;
 }
 
+const MAX_WALKUP_LEVELS = 5;
+
+function buildCandidateManifestUrls(base: URL): string[] {
+  if (base.pathname.toLowerCase().endsWith('.json')) {
+    return [base.toString()];
+  }
+
+  // Determine the starting folder: if the last segment looks like a file
+  // (contains a dot and has no trailing slash), start from its parent folder.
+  const rawPath = base.pathname || '/';
+  let segments = rawPath.split('/').filter(Boolean);
+  if (!rawPath.endsWith('/') && segments.length > 0) {
+    const last = segments[segments.length - 1];
+    if (last.includes('.')) {
+      segments = segments.slice(0, -1);
+    }
+  }
+
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (url: string) => {
+    if (!seen.has(url)) {
+      seen.add(url);
+      candidates.push(url);
+    }
+  };
+
+  let levelsTried = 0;
+  let current = [...segments];
+  while (levelsTried < MAX_WALKUP_LEVELS) {
+    const folderPath = current.length > 0 ? `/${current.join('/')}` : '';
+    pushUnique(`${base.origin}${folderPath}/agent-manifest.json`);
+    levelsTried++;
+    if (current.length === 0) break;
+    current = current.slice(0, -1);
+  }
+
+  // Finally fall back to root /.well-known/agent-manifest.json
+  pushUnique(`${base.origin}/.well-known/agent-manifest.json`);
+  return candidates;
+}
+
 /**
- * Fetches a live Open Agentic Website's `agent-manifest.json` (trying both the folder
- * root and `/.well-known/agent-manifest.json`), its primary `*.network.json` graph, and
- * optionally its out-of-band signing key at `/.well-known/agentgate-key.json`.
+ * Fetches a live Open Agentic Website's `agent-manifest.json` by walking up from the
+ * page's folder to the site root (capped at 5 levels) and finally checking
+ * `/.well-known/agent-manifest.json`, then loads its primary `*.network.json` graph
+ * and optional out-of-band signing key at `/.well-known/agentgate-key.json`.
  */
 export async function fetchAgentBundle(
   inputUrl: string,
@@ -27,14 +73,7 @@ export async function fetchAgentBundle(
       ? new URL(normalized, globalThis.location.origin)
       : new URL(normalized);
 
-  const candidateUrls: string[] = [];
-  if (base.pathname.endsWith('.json')) {
-    candidateUrls.push(base.toString());
-  } else {
-    const cleanPath = base.pathname.replace(/\/+$/, '');
-    candidateUrls.push(`${base.origin}${cleanPath}/agent-manifest.json`);
-    candidateUrls.push(`${base.origin}${cleanPath}/.well-known/agent-manifest.json`);
-  }
+  const candidateUrls = buildCandidateManifestUrls(base);
 
   let manifest: AgentManifest | null = null;
   let manifestUrl = candidateUrls[0];
@@ -50,7 +89,18 @@ export async function fetchAgentBundle(
         lastError = `HTTP ${res.status} fetching ${url}`;
         continue;
       }
-      manifest = (await res.json()) as AgentManifest;
+      let parsed: unknown;
+      try {
+        parsed = await res.json();
+      } catch {
+        lastError = `Non-JSON response from ${url}`;
+        continue;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        lastError = `Expected JSON object from ${url}`;
+        continue;
+      }
+      manifest = parsed as AgentManifest;
       manifestUrl = url;
       break;
     } catch (err) {
@@ -89,6 +139,7 @@ export async function fetchAgentBundle(
   let wellKnownKeyJwk: JsonWebKey | null = null;
   const parsedManifestUrl = new URL(manifestUrl);
   const origin = parsedManifestUrl.origin;
+  const pinScope = normalizePinScope(manifestUrl);
   const isRootManifest =
     parsedManifestUrl.pathname === '/agent-manifest.json' ||
     parsedManifestUrl.pathname === '/.well-known/agent-manifest.json';
@@ -118,6 +169,7 @@ export async function fetchAgentBundle(
   return {
     manifestUrl,
     origin,
+    pinScope,
     manifest,
     networkUrl,
     networkGraph,

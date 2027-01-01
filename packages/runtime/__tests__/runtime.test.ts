@@ -5,9 +5,11 @@ import {
   canonicalStringify,
   computeManifestHash,
   evaluateDelegation,
+  fetchAgentBundle,
   generateSigningKeyPair,
   inspectManifest,
   issueAuditReceipt,
+  normalizePinScope,
   signManifest,
   verifyAuditReceipt,
   verifyManifest,
@@ -368,5 +370,157 @@ describe('@agentgate/runtime', () => {
 
     const forged = { ...receipt, verdict: 'BLOCK' as const };
     expect(await verifyAuditReceipt(forged)).toBe(false);
+  });
+
+  describe('subpath manifest discovery and folder-scoped TOFU pins', () => {
+    function makeMockFetch(routes: Record<string, { status: number; body?: unknown; html?: string }>) {
+      const requested: string[] = [];
+      const mockFetch = (async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requested.push(url);
+        const match = routes[url];
+        if (!match) {
+          return new Response('Not Found', { status: 404 });
+        }
+        if (match.html !== undefined) {
+          return new Response(match.html, {
+            status: match.status,
+            headers: { 'Content-Type': 'text/html' },
+          });
+        }
+        return new Response(JSON.stringify(match.body), {
+          status: match.status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+      return { mockFetch, requested };
+    }
+
+    it('finds the folder manifest for a nested GitHub Pages URL', async () => {
+      const m = makeSafeManifest();
+      const { mockFetch, requested } = makeMockFetch({
+        'https://montbaga.github.io/agent-customs/agent-manifest.json': { status: 200, body: m },
+      });
+
+      const bundle = await fetchAgentBundle('https://montbaga.github.io/agent-customs/', mockFetch);
+      expect(bundle.manifestUrl).toBe('https://montbaga.github.io/agent-customs/agent-manifest.json');
+      expect(bundle.pinScope).toBe('https://montbaga.github.io/agent-customs/');
+      expect(requested[0]).toBe('https://montbaga.github.io/agent-customs/agent-manifest.json');
+    });
+
+    it('strips file segments on deep file paths and walks up folders (capped at 5 levels)', async () => {
+      const m = makeSafeManifest();
+      const { mockFetch, requested } = makeMockFetch({
+        'https://site.example/app/agent-manifest.json': { status: 200, body: m },
+      });
+
+      const bundle = await fetchAgentBundle(
+        'https://site.example/app/docs/guide/index.html',
+        mockFetch
+      );
+      expect(bundle.manifestUrl).toBe('https://site.example/app/agent-manifest.json');
+      expect(bundle.pinScope).toBe('https://site.example/app/');
+      expect(requested.slice(0, 3)).toEqual([
+        'https://site.example/app/docs/guide/agent-manifest.json',
+        'https://site.example/app/docs/agent-manifest.json',
+        'https://site.example/app/agent-manifest.json',
+      ]);
+    });
+
+    it('falls back to the root manifest when nested folders have none or return HTML', async () => {
+      const m = makeSafeManifest();
+      const { mockFetch, requested } = makeMockFetch({
+        'https://site.example/some/sub/agent-manifest.json': {
+          status: 200,
+          html: '<!doctype html><html>SPA fallback</html>',
+        },
+        'https://site.example/agent-manifest.json': { status: 200, body: m },
+      });
+
+      const bundle = await fetchAgentBundle('https://site.example/some/sub/page.html', mockFetch);
+      expect(bundle.manifestUrl).toBe('https://site.example/agent-manifest.json');
+      expect(bundle.pinScope).toBe('https://site.example/');
+      expect(requested).toContain('https://site.example/some/sub/agent-manifest.json');
+      expect(requested).toContain('https://site.example/agent-manifest.json');
+    });
+
+    it('falls back to /.well-known/agent-manifest.json when folder walk-up misses', async () => {
+      const m = makeSafeManifest();
+      const { mockFetch, requested } = makeMockFetch({
+        'https://site.example/.well-known/agent-manifest.json': { status: 200, body: m },
+      });
+
+      const bundle = await fetchAgentBundle('https://site.example/app/', mockFetch);
+      expect(bundle.manifestUrl).toBe('https://site.example/.well-known/agent-manifest.json');
+      expect(bundle.pinScope).toBe('https://site.example/');
+      expect(requested).toContain('https://site.example/.well-known/agent-manifest.json');
+    });
+
+    it('fetches explicit .json URLs as-is without walking up', async () => {
+      const m = makeSafeManifest();
+      const { mockFetch, requested } = makeMockFetch({
+        'https://site.example/custom/v2/manifest.json': { status: 200, body: m },
+      });
+
+      const bundle = await fetchAgentBundle(
+        'https://site.example/custom/v2/manifest.json',
+        mockFetch
+      );
+      expect(bundle.manifestUrl).toBe('https://site.example/custom/v2/manifest.json');
+      expect(bundle.pinScope).toBe('https://site.example/custom/v2/');
+      expect(requested[0]).toBe('https://site.example/custom/v2/manifest.json');
+    });
+
+    it('keeps separate TOFU pins for two sites hosted on one shared origin and migrates legacy root pins', async () => {
+      const tofu = new MemoryTofuStore();
+      const { signedManifest: siteA } = await signManifest(makeSafeManifest());
+      const { signedManifest: siteB } = await signManifest({
+        ...makeSafeManifest(),
+        brand: 'Second App on Shared Host',
+      });
+
+      const scopeA = normalizePinScope('https://shared.github.io/site-a/agent-manifest.json');
+      const scopeB = normalizePinScope('https://shared.github.io/site-b/agent-manifest.json');
+      expect(scopeA).toBe('https://shared.github.io/site-a/');
+      expect(scopeB).toBe('https://shared.github.io/site-b/');
+
+      const resA = await evaluateDelegation(
+        DEFAULT_HOST_POLICY,
+        siteA,
+        { origin: scopeA, taskDescription: 'Audit Site A' },
+        { tofuStore: tofu }
+      );
+      const resB = await evaluateDelegation(
+        DEFAULT_HOST_POLICY,
+        siteB,
+        { origin: scopeB, taskDescription: 'Audit Site B' },
+        { tofuStore: tofu }
+      );
+
+      expect(resA.verdict).toBe('ALLOW');
+      expect(resB.verdict).toBe('ALLOW');
+      expect(resB.verification.keyPinStatus).toBe('FIRST_USE_PINNED');
+      expect(resB.verification.tofu.status).toBe('FIRST_USE_PINNED');
+
+      // Legacy bare-origin pin migrates seamlessly as the root-folder pin
+      const { signedManifest: rootSite } = await signManifest(makeSafeManifest());
+      const firstRoot = await evaluateDelegation(
+        DEFAULT_HOST_POLICY,
+        rootSite,
+        { origin: 'https://legacy.example.org', taskDescription: 'Initial legacy pin' },
+        { tofuStore: tofu }
+      );
+      expect(firstRoot.verdict).toBe('ALLOW');
+
+      const secondRoot = await evaluateDelegation(
+        DEFAULT_HOST_POLICY,
+        rootSite,
+        { origin: 'https://legacy.example.org/', taskDescription: 'Folder-scoped revisit' },
+        { tofuStore: tofu }
+      );
+      expect(secondRoot.verdict).toBe('ALLOW');
+      expect(secondRoot.verification.tofu.status).toBe('PIN_MATCHED');
+      expect(secondRoot.verification.keyPinStatus).toBe('KEY_MATCHED');
+    });
   });
 });

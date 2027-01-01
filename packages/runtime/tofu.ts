@@ -9,19 +9,80 @@ import type {
 
 const STORAGE_KEY = 'agentgate:tofu_pins:v1';
 
+/**
+ * Normalizes a site URL, manifest URL, or legacy bare origin into a canonical
+ * folder-scoped TOFU pin key (`origin + folder/`).
+ *
+ * Examples:
+ * - `https://example.org` -> `https://example.org/`
+ * - `https://example.org/agent-manifest.json` -> `https://example.org/`
+ * - `https://example.org/.well-known/agent-manifest.json` -> `https://example.org/`
+ * - `https://montbaga.github.io/agent-customs/agent-manifest.json` -> `https://montbaga.github.io/agent-customs/`
+ */
+export function normalizePinScope(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    let pathname = parsed.pathname || '/';
+    if (/\/\.well-known\/agent-manifest\.json$/i.test(pathname)) {
+      pathname = pathname.replace(/\/\.well-known\/agent-manifest\.json$/i, '/');
+    } else if (/\/[^/]+\.json$/i.test(pathname)) {
+      pathname = pathname.replace(/\/[^/]+\.json$/i, '/');
+    }
+    if (!pathname.endsWith('/')) {
+      pathname = `${pathname}/`;
+    }
+    return `${parsed.origin}${pathname}`;
+  } catch {
+    return trimmed;
+  }
+}
+
+function legacyBareOriginKey(scope: string): string | null {
+  try {
+    const parsed = new URL(scope);
+    if (parsed.pathname === '/') {
+      return parsed.origin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export class MemoryTofuStore implements TofuPinStore {
   private map = new Map<string, TofuPinRecord>();
 
   async get(origin: string): Promise<TofuPinRecord | null> {
+    const key = normalizePinScope(origin);
+    const direct = this.map.get(key);
+    if (direct) return direct;
+    const legacyKey = legacyBareOriginKey(key);
+    if (legacyKey && this.map.has(legacyKey)) {
+      const migrated = { ...this.map.get(legacyKey)!, origin: key };
+      this.map.delete(legacyKey);
+      this.map.set(key, migrated);
+      return migrated;
+    }
     return this.map.get(origin) ?? null;
   }
 
   async set(record: TofuPinRecord): Promise<void> {
-    this.map.set(record.origin, record);
+    const key = normalizePinScope(record.origin);
+    const legacyKey = legacyBareOriginKey(key);
+    if (legacyKey && legacyKey !== key) {
+      this.map.delete(legacyKey);
+    }
+    this.map.set(key, { ...record, origin: key });
   }
 
   async delete(origin: string): Promise<void> {
+    const key = normalizePinScope(origin);
+    this.map.delete(key);
     this.map.delete(origin);
+    const legacyKey = legacyBareOriginKey(key);
+    if (legacyKey) this.map.delete(legacyKey);
   }
 
   async list(): Promise<TofuPinRecord[]> {
@@ -41,7 +102,21 @@ export class BrowserTofuStore implements TofuPinStore {
       if (typeof globalThis.localStorage === 'undefined') return null;
       const raw = globalThis.localStorage.getItem(STORAGE_KEY);
       if (!raw) return {};
-      return JSON.parse(raw) as Record<string, TofuPinRecord>;
+      const parsed = JSON.parse(raw) as Record<string, TofuPinRecord>;
+      // Migrate legacy bare-origin pins (e.g. https://site.org -> https://site.org/)
+      let changed = false;
+      const migrated: Record<string, TofuPinRecord> = {};
+      for (const [k, rec] of Object.entries(parsed)) {
+        const norm = normalizePinScope(rec?.origin || k);
+        if (norm !== k || rec?.origin !== norm) {
+          changed = true;
+        }
+        migrated[norm] = { ...rec, origin: norm };
+      }
+      if (changed) {
+        this.writeAll(migrated);
+      }
+      return migrated;
     } catch {
       return null;
     }
@@ -60,20 +135,30 @@ export class BrowserTofuStore implements TofuPinStore {
   async get(origin: string): Promise<TofuPinRecord | null> {
     const all = this.readAll();
     if (!all) return this.fallback.get(origin);
-    return all[origin] ?? null;
+    const key = normalizePinScope(origin);
+    return all[key] ?? all[origin] ?? null;
   }
 
   async set(record: TofuPinRecord): Promise<void> {
     const all = this.readAll();
     if (!all) return this.fallback.set(record);
-    all[record.origin] = record;
+    const key = normalizePinScope(record.origin);
+    const legacyKey = legacyBareOriginKey(key);
+    if (legacyKey && legacyKey !== key) {
+      delete all[legacyKey];
+    }
+    all[key] = { ...record, origin: key };
     this.writeAll(all);
   }
 
   async delete(origin: string): Promise<void> {
     const all = this.readAll();
     if (!all) return this.fallback.delete(origin);
+    const key = normalizePinScope(origin);
+    delete all[key];
     delete all[origin];
+    const legacyKey = legacyBareOriginKey(key);
+    if (legacyKey) delete all[legacyKey];
     this.writeAll(all);
   }
 
@@ -122,13 +207,27 @@ export async function checkAndPinTofu(
   autoPin = true,
   signingKey?: SigningKeyInfo | null
 ): Promise<TofuCheckResult> {
-  const existing = await store.get(origin);
+  const scope = normalizePinScope(origin);
+  let existing = await store.get(scope);
+  if (!existing) {
+    const legacyKey = legacyBareOriginKey(scope);
+    if (legacyKey && legacyKey !== scope) {
+      const legacyRec = await store.get(legacyKey);
+      if (legacyRec) {
+        existing = { ...legacyRec, origin: scope };
+        if (autoPin) {
+          await store.set(existing);
+          await store.delete(legacyKey);
+        }
+      }
+    }
+  }
   const now = new Date().toISOString();
 
   if (!existing) {
     if (autoPin) {
       await store.set({
-        origin,
+        origin: scope,
         manifestHash,
         permissions: [...permissions],
         dataRetention,
@@ -141,7 +240,7 @@ export async function checkAndPinTofu(
     return {
       status: 'FIRST_USE_PINNED',
       keyPinStatus: signingKey ? 'FIRST_USE_PINNED' : 'UNSIGNED',
-      origin,
+      origin: scope,
       currentHash: manifestHash,
       currentKeyId: signingKey?.keyId,
       addedPermissions: [],
@@ -165,6 +264,7 @@ export async function checkAndPinTofu(
   if (existing.manifestHash === manifestHash) {
     await store.set({
       ...existing,
+      origin: scope,
       lastSeenAt: now,
       signingKeyId: existing.signingKeyId ?? signingKey?.keyId,
       signingPublicKeyJwk: existing.signingPublicKeyJwk ?? signingKey?.publicKeyJwk,
@@ -172,7 +272,7 @@ export async function checkAndPinTofu(
     return {
       status: 'PIN_MATCHED',
       keyPinStatus,
-      origin,
+      origin: scope,
       currentHash: manifestHash,
       previousHash: existing.manifestHash,
       currentKeyId: signingKey?.keyId,
@@ -194,7 +294,7 @@ export async function checkAndPinTofu(
   return {
     status: 'RUG_PULL_DETECTED',
     keyPinStatus,
-    origin,
+    origin: scope,
     currentHash: manifestHash,
     previousHash: existing.manifestHash,
     currentKeyId: signingKey?.keyId,

@@ -43,7 +43,7 @@ class BridgeActions {
         try {
           const bundle = await fetchAgentBundle(targetUrl);
           const verification = await verifyManifest(bundle.manifest, {
-            origin: bundle.origin,
+            origin: bundle.pinScope || bundle.origin,
             wellKnownKeyJwk: bundle.wellKnownKeyJwk,
             tofuStore,
             autoPinTofu: true,
@@ -112,7 +112,7 @@ class BridgeActions {
             DEFAULT_HOST_POLICY,
             bundle.manifest,
             {
-              origin: bundle.origin,
+              origin: bundle.pinScope || bundle.origin,
               taskDescription,
               wellKnownKeyJwk: bundle.wellKnownKeyJwk,
               networkGraph: bundle.networkGraph ?? null,

@@ -166,7 +166,7 @@ export function ManifestLinter() {
       const bundle = await fetchAgentBundle(url);
       if (reqId !== fetchSeqRef.current) return;
       const targetLabel = formatAuditedTarget(bundle.manifestUrl, url);
-      setLoadedOrigin(bundle.origin);
+      setLoadedOrigin(bundle.pinScope);
       setAuditedLabel(targetLabel);
       setWellKnownKeyJwk(bundle.wellKnownKeyJwk ?? null);
       setJsonText(JSON.stringify(bundle.manifest, null, 2));

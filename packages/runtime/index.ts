@@ -11,7 +11,7 @@ export {
   verifyManifestSignature,
   type GeneratedKeyPair,
 } from './crypto';
-export { MemoryTofuStore, BrowserTofuStore, checkAndPinTofu } from './tofu';
+export { MemoryTofuStore, BrowserTofuStore, checkAndPinTofu, normalizePinScope } from './tofu';
 export { inspectManifest, getBrandName } from './inspector';
 export {
   DEFAULT_HOST_POLICY,
