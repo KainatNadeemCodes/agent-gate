@@ -26,7 +26,9 @@
     "link_labels": {
         "https://agent-atlas-phi.vercel.app/agent_atlas": "Agent Atlas",
         "https://kaushik-srinivasan.github.io/pinned/pinned_index": "Pinned",
-        "https://montbaga.github.io/agent-customs/agent_customs": "Agent Customs"
+        "https://montbaga.github.io/agent-customs/agent_customs": "Agent Customs",
+        "https://ablepath-vault.pages.dev/ablepath_vault": "AblePath Vault",
+        "https://ablepath-commons.pages.dev/ablepath_commons": "AblePath Open-AT Commons"
     },
 
     "commondefs": {
@@ -95,6 +97,7 @@ How to work:
 - To discover open agentic websites by capability or check directory conformance, ask agent_atlas.
 - To check historical crawl change feeds or lock-file vetting reports for a network, ask pinned_pinned_index.
 - For a second-opinion passport-control inspection or network comparison, ask agent_customs_agent_customs.
+- For zero-PHI workplace accommodation planning or redacted HR memos, ask ablepath_vault; for open-hardware assistive-tech tools, ask ablepath_commons.
 - Always explain clearly what a signature proves: a valid signature with a self-embedded key proves payload integrity only; publisher continuity comes from TOFU key pinning (KEY_MATCHED vs KEY_CHANGED) or an out-of-band /.well-known/agentgate-key.json key.
 {partner_rules}
 {cruse_rules}
@@ -105,7 +108,9 @@ How to work:
                 "website_get_audit_receipts",
                 "https://agent-atlas-phi.vercel.app/agent_atlas",
                 "https://kaushik-srinivasan.github.io/pinned/pinned_index",
-                "https://montbaga.github.io/agent-customs/agent_customs"
+                "https://montbaga.github.io/agent-customs/agent_customs",
+                "https://ablepath-vault.pages.dev/ablepath_vault",
+                "https://ablepath-commons.pages.dev/ablepath_commons"
             ]
         }
     ]

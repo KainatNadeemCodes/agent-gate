@@ -41,19 +41,19 @@
     "manifest_sha256": "61af20c5496c82a7a59237571aa0494e659f78d551339ca0407d52f77686b8e8",
     "signature": {
       "algorithm": "ECDSA-P256-SHA256",
-      "key_id": "agk_55bcce1bd38f",
+      "key_id": "agk_e67236b5750f",
       "public_key_jwk": {
         "key_ops": [
           "verify"
         ],
         "ext": true,
         "kty": "EC",
-        "x": "K66yY_zkhyhzs4dkgYaBDlMd5VtazbAkTD8SWDFC4tc",
-        "y": "cR62hpJpeVMJqHXZhhxdRQyy-egb7C89FFeUSSmmdPI",
+        "x": "bYRgmovRBtK0-1M6aAf7UCblSSTSrYoF7tC9rZzwzYM",
+        "y": "PNiempGoV3p-fte0twAoUvUK7KIdi-Uct6CoHmeLgS4",
         "crv": "P-256"
       },
-      "sig_base64": "+86Qvson0LMYzjGHPfH/TBEeDiDvRoMnYe4WwYBqyLJrWjozFhHzqcBMpc86Pl7pZsfHdLffF9VdBdnZLV1nUw==",
-      "signed_at": "2027-01-01T07:24:38.872Z"
+      "sig_base64": "vei7UaT1qKXJjCM65qzD4vm6c3XuCTEryzRzkqx1uAIVCMbPiUYI4MGqJ/V345M9mx18+OEl4SQzbV1Eiim2YQ==",
+      "signed_at": "2027-01-01T18:16:06.846Z"
     }
   }
 }

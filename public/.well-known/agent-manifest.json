@@ -29,7 +29,9 @@
   "allowed_peers": [
     "https://agent-atlas-phi.vercel.app",
     "https://kaushik-srinivasan.github.io",
-    "https://montbaga.github.io"
+    "https://montbaga.github.io",
+    "https://ablepath-vault.pages.dev",
+    "https://ablepath-commons.pages.dev"
   ],
   "peer_policy": {
     "mode": "closed",
@@ -93,22 +95,22 @@
       "allowed_providers": []
     },
     "risk_tier": "low",
-    "manifest_sha256": "eba22bd45c5902e48e82ddcdf38cd81697596c1db3fc0933bc8466a64315c126",
+    "manifest_sha256": "ad15e54cb48f501abe6d2b38e8ac7b69c5863f9de649c3c463dbd5a6c82e2608",
     "signature": {
       "algorithm": "ECDSA-P256-SHA256",
-      "key_id": "agk_e6c22277cc2b",
+      "key_id": "agk_4ecbdc6aa529",
       "public_key_jwk": {
         "key_ops": [
           "verify"
         ],
         "ext": true,
         "kty": "EC",
-        "x": "WELaOp1V8PY37S6e6eMP1ohBgl0lCMVffEteeOzduGM",
-        "y": "VrSPyJcWy8Lf_4z_P5VU4bqnsa0HdNekZME5zD-vmms",
+        "x": "4UXTg5F9FfxQqoyiUX0T1orkMdv6bJ1wAAG-o0e0hgo",
+        "y": "j70VZtM1BUSdoNwSCOW8yWB1-9V41EZ_W9UdffmKOOk",
         "crv": "P-256"
       },
-      "sig_base64": "VHxo6L4Kj8kf8itJL6udJv70wwKnxUVmetQBpCeqdKOOFXXvm2jWUQhXbcxIewLSUWUwCDmcEt90/btdtGR9Pw==",
-      "signed_at": "2027-01-01T07:24:38.840Z"
+      "sig_base64": "IIdlyFPc9JlMYKj6T1hfc609hYBa51wZVnR0xHA37i0HZLOmA7cTfjoLrFm+GFY2wFjJkMlnihuWzVFFVN4qOA==",
+      "signed_at": "2027-01-01T18:16:06.816Z"
     }
   }
 }
