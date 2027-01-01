@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Bot, ShieldCheck, ExternalLink, Sparkles, Lock } from 'lucide-react';
+import { ShieldCheck, ExternalLink, Sparkles, Lock } from 'lucide-react';
 import { TRANSITION_ENTER } from '../lib/motion';
+import { Gatekeeper } from './Gatekeeper';
 
 const GREETING =
   'I am the AgentGate Trust Auditor. Paste any Open Agentic Website URL to audit its manifest, check delegation policy verdicts, or verify your locally signed audit receipts — every answer comes from read-only browser tools.';
@@ -149,8 +150,8 @@ export function AgentChatSection() {
       {/* Porcelain Header Strip matching the Workbench */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#EFEFEB] pb-4">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0C0F14] text-white shadow-sm">
-            <Bot className="h-5 w-5 text-emerald-400" />
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#E5E5E0] bg-white shadow-xs">
+            <Gatekeeper mood="calm" size={28} decorative />
             <span
               className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white ${
                 bootError ? 'bg-rose-500' : ready ? 'bg-emerald-500' : 'bg-amber-400'

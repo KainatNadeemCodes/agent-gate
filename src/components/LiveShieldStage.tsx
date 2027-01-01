@@ -37,6 +37,7 @@ import {
   type TofuPinStore,
 } from '@agentgate/runtime';
 import { TrustRing } from './TrustRing';
+import { Gatekeeper, type GatekeeperMood } from './Gatekeeper';
 import {
   SPRING_BADGE,
   TRANSITION_ENTER,
@@ -166,7 +167,11 @@ function formatSignatureChip(
   };
 }
 
-function formatRetentionShort(retention?: string): { text: string; title: string; tone: 'ok' | 'warn' | 'bad' } {
+function formatRetentionShort(retention?: string): {
+  text: string;
+  title: string;
+  tone: 'ok' | 'warn' | 'bad';
+} {
   if (retention === 'zero-retention') {
     return { text: 'Zero', title: 'data_retention: zero-retention', tone: 'ok' };
   }
@@ -181,8 +186,7 @@ function formatRetentionShort(retention?: string): { text: string; title: string
 
 function shortFp(id?: string): string {
   if (!id) return 'none';
-  const stripped = id.replace(/^agk_/, '');
-  return stripped.slice(0, 8);
+  return id.replace(/^agk_/, '').slice(0, 8);
 }
 
 type CheckStepStatus = 'pending' | 'running' | 'pass' | 'warn' | 'fail';
@@ -445,7 +449,6 @@ export function LiveShieldStage({
           return;
         }
 
-        // Staged ~1.2s scan sequence (4 checks ticking in one by one at 260ms intervals)
         setPendingDecision(decision);
         setScanning(true);
         setScanStep(0);
@@ -474,7 +477,6 @@ export function LiveShieldStage({
     }
   }, [executeSite]);
 
-  // Triggered from Hero CTA ("Watch it block a rogue agent")
   useEffect(() => {
     if (rogueTriggerNonce > 0) {
       setSelectedId('rogue');
@@ -530,6 +532,26 @@ export function LiveShieldStage({
               ? 'HITL'
               : 'BLOCK';
 
+  // Strict verdict -> Gatekeeper mood mapping (NEVER calm on anything other than ALLOWED)
+  const isKeyChanged =
+    !scanning &&
+    Boolean(
+      run &&
+        (run.decision.verification.keyPinStatus === 'KEY_CHANGED' ||
+          run.decision.verification.keyPinStatus === 'WELL_KNOWN_MISMATCH' ||
+          run.rugPullSimulated)
+    );
+
+  const gatekeeperMood: GatekeeperMood = scanning
+    ? 'approval'
+    : effectiveState === 'ALLOW'
+      ? 'calm'
+      : effectiveState === 'HITL'
+        ? 'approval'
+        : isKeyChanged
+          ? 'alarmed'
+          : 'blocked';
+
   const toolbarBadgeColor =
     effectiveState === 'SCANNING'
       ? 'bg-[#0C0F14] text-white'
@@ -556,8 +578,8 @@ export function LiveShieldStage({
     : { text: 'Checking', title: 'Verifying signature', tone: 'warn' as const };
 
   const retentionChip = formatRetentionShort(run?.manifest.agent_trust?.data_retention);
-
   const activeCheckRows = pendingDecision ? buildCheckRows(pendingDecision, scanStep) : [];
+
   const keyChangedDiff =
     !scanning &&
     run &&
@@ -584,7 +606,7 @@ export function LiveShieldStage({
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, amount: 0.15 }}
+        viewport={{ once: true, amount: 0.12 }}
         transition={TRANSITION_ENTER}
         className="porcelain-card min-w-0 overflow-hidden rounded-[22px] sm:rounded-[26px]"
       >
@@ -654,10 +676,10 @@ export function LiveShieldStage({
           </div>
         </div>
 
-        {/* Two-Column Stage: Webpage (Left) + Floating Extension Popup (Right) */}
-        <div className="grid min-w-0 gap-4 bg-gradient-to-br from-[#FBFBF9] via-[#F7F7F4] to-[#F2F3EE] p-3.5 sm:gap-5 sm:p-5 lg:grid-cols-[1.18fr_0.97fr] lg:gap-6 lg:p-7">
-          {/* LEFT: Crossfading Website Card + Animated Firewall Conduit */}
-          <div className="flex min-w-0 flex-col justify-between gap-4 sm:gap-5">
+        {/* Two-Column Stage: Demo Site Card (Left) + AgentGate Extension Panel with Gatekeeper (Right) */}
+        <div className="grid min-w-0 gap-4 bg-gradient-to-br from-[#FBFBF9] via-[#F7F7F4] to-[#F2F3EE] p-3.5 sm:gap-5 sm:p-5 lg:grid-cols-[1.08fr_1.07fr] lg:gap-6 lg:p-7">
+          {/* LEFT: Crossfading Website Card + Live Outcome Feed (compact on mobile so verdict appears quickly!) */}
+          <div className="flex min-w-0 flex-col justify-between gap-4">
             <AnimatePresence mode="wait">
               <motion.div
                 key={selectedSite.id}
@@ -737,146 +759,86 @@ export function LiveShieldStage({
               </motion.div>
             </AnimatePresence>
 
-            {/* Visual Animated Firewall Conduit */}
+            {/* Live Delegation Result Card (appears right below site card) */}
             <div className="min-w-0 rounded-2xl border border-[#E6E6E1] bg-white p-4 shadow-sm sm:p-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8A92A0]">
-                  Live Delegation Firewall
+                  Delegation Outcome
                 </span>
                 <span className="font-mono text-[10px] text-[#6B7280] sm:text-[11px]">
                   {effectiveState === 'SCANNING'
                     ? 'Inspecting manifest & signing key…'
                     : effectiveState === 'ALLOW'
-                      ? 'Verified & delivered'
+                      ? 'Delivered to remote site ✓'
                       : effectiveState === 'HITL'
-                        ? 'Paused at shield — awaiting human'
-                        : 'Deflected at shield — zero data leaked'}
+                        ? 'Held at Gatekeeper — awaiting consent'
+                        : 'Stopped at Gatekeeper — zero data leaked'}
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 items-center gap-2.5 sm:grid-cols-[1fr_auto_1fr] sm:gap-3">
-                <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#E6E6E1] bg-[#FAFAF8] px-3 py-2">
-                  <Bot className="h-4 w-4 shrink-0 text-[#0C0F14]" />
-                  <div className="min-w-0">
-                    <div className="truncate text-xs font-bold text-[#0C0F14]">Your Agent</div>
-                    <div className="truncate text-[10px] text-[#6B7280]">Browser Host</div>
-                  </div>
-                </div>
-
-                {/* Center Shield Gate + Directional Beams */}
-                <div className="flex items-center justify-center gap-1.5">
-                  {/* Left incoming beam */}
-                  <div className="relative h-1.5 w-9 overflow-hidden rounded-full bg-[#ECECE7]">
-                    <div
-                      className={`animate-beam h-full w-1/2 rounded-full ${
-                        effectiveState === 'SCANNING'
-                          ? 'bg-[#0C0F14]'
-                          : effectiveState === 'ALLOW'
-                            ? 'bg-emerald-500'
-                            : effectiveState === 'HITL'
-                              ? 'bg-amber-500'
-                              : 'bg-rose-500'
-                      }`}
-                    />
-                  </div>
-
-                  {/* Center shield node with BLOCK red pulse */}
-                  <div
-                    key={`shield-${effectiveState}-${run?.runSeq ?? 0}`}
-                    className={`flex h-11 w-11 items-center justify-center rounded-2xl border-2 transition-colors duration-300 ${
-                      effectiveState === 'SCANNING'
-                        ? 'border-[#0C0F14] bg-[#FAFAF8] text-[#0C0F14]'
-                        : effectiveState === 'ALLOW'
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-700'
-                          : effectiveState === 'HITL'
-                            ? 'border-amber-500 bg-amber-50 text-amber-700'
-                            : 'animate-block-pulse border-rose-500 bg-rose-50 text-rose-700'
-                    }`}
-                  >
-                    {effectiveState === 'SCANNING' ? (
-                      <Loader2 className="h-5 w-5 animate-spin" />
-                    ) : effectiveState === 'ALLOW' ? (
-                      <ShieldCheck className="h-5 w-5" />
-                    ) : effectiveState === 'HITL' ? (
-                      <ShieldAlert className="h-5 w-5" />
-                    ) : (
-                      <ShieldBan className="h-5 w-5" />
-                    )}
-                  </div>
-
-                  {/* Right outgoing beam: completes with emerald trail ONLY when ALLOWED */}
-                  <div className="relative h-1.5 w-9 overflow-hidden rounded-full bg-[#ECECE7]">
-                    {effectiveState === 'ALLOW' && (
-                      <div className="animate-beam h-full w-1/2 rounded-full bg-emerald-500" />
-                    )}
-                    {effectiveState === 'BLOCK' && (
-                      <div className="h-full w-full bg-gradient-to-r from-rose-300/60 to-transparent opacity-40" />
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  className={`flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2 transition-all duration-300 ${
-                    effectiveState === 'BLOCK'
-                      ? 'border-rose-200 bg-rose-50/40 opacity-50'
-                      : effectiveState === 'ALLOW'
-                        ? 'border-emerald-200 bg-emerald-50/40'
-                        : 'border-[#E6E6E1] bg-[#FAFAF8]'
-                  }`}
-                >
-                  <Globe className="h-4 w-4 shrink-0 text-[#5A6270]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold text-[#0C0F14]">
-                      {selectedSite.shortName}
-                    </div>
-                    <div className="truncate font-mono text-[10px] text-[#6B7280]">
-                      {effectiveState === 'BLOCK'
-                        ? 'Isolated'
-                        : effectiveState === 'ALLOW'
-                          ? 'Delivered ✓'
-                          : 'Remote Site'}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
               <AnimatePresence mode="wait">
-                {!scanning && run?.executionOutput && (
+                {scanning ? (
+                  <motion.div
+                    key="outcome-scanning"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="flex items-center gap-2.5 rounded-xl border border-[#ECECE7] bg-[#FAFAF8] p-3 text-xs text-[#5A6270]"
+                  >
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-600" />
+                    <span>Running 4 deterministic Web Crypto &amp; policy checks…</span>
+                  </motion.div>
+                ) : run?.executionOutput ? (
                   <motion.div
                     key={`out-${run.runSeq}`}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
                     transition={TRANSITION_STATE}
-                    className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950"
+                    className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs text-emerald-950"
                   >
                     <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
                     <p className="min-w-0 break-words leading-relaxed">{run.executionOutput}</p>
                   </motion.div>
-                )}
-
-                {!scanning && run && effectiveState === 'BLOCK' && (
+                ) : run && effectiveState === 'HITL' ? (
+                  <motion.div
+                    key={`hitl-wait-${run.runSeq}`}
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
+                    transition={TRANSITION_STATE}
+                    className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs font-medium text-amber-950"
+                  >
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <span className="min-w-0 break-words">
+                      High-privilege payment action paused. Review and approve or deny in the
+                      AgentGate Extension panel.
+                    </span>
+                  </motion.div>
+                ) : run && effectiveState === 'BLOCK' ? (
                   <motion.div
                     key={`blk-${run.runSeq}`}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
                     transition={TRANSITION_STATE}
-                    className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/75 p-3 text-xs font-medium text-rose-900"
+                    className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50/75 p-3.5 text-xs font-medium text-rose-900"
                   >
                     <ShieldBan className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
                     <span className="min-w-0 break-words">
                       {run.humanOutcome === 'DENIED_BY_HUMAN'
                         ? 'Denied by human operator. Delegation cancelled and receipt signed.'
-                        : 'Delegation halted at the shield before any user context or prompt left your browser.'}
+                        : isKeyChanged
+                          ? 'Blocked! Signing key changed from the TOFU-pinned publisher key — possible forged rug-pull.'
+                          : 'Delegation slammed shut at the Gatekeeper before any user context or prompt left your browser.'}
                     </span>
                   </motion.div>
-                )}
+                ) : null}
               </AnimatePresence>
             </div>
           </div>
 
-          {/* RIGHT: Floating AgentGate Browser Extension Popup (shakes once on BLOCK) */}
+          {/* RIGHT: Floating AgentGate Extension Panel (Single Gatekeeper + Beam + Verdict + Shakes on BLOCK) */}
           <div className="flex min-w-0 flex-col">
             <motion.div
               key={
@@ -891,7 +853,8 @@ export function LiveShieldStage({
               }
               className="extension-shadow flex min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-[20px] bg-white sm:rounded-[22px]"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[#EFEFEB] bg-[#FAFAF8] px-4 py-3">
+              {/* Extension Popup Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-[#EFEFEB] bg-[#FAFAF8] px-4 py-2.5">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[#0C0F14] text-white">
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
@@ -905,16 +868,111 @@ export function LiveShieldStage({
                 </span>
               </div>
 
+              {/* Unified Delegation Beam stopping right at the single Gatekeeper (Signature Video Shot!) */}
+              <div className="border-b border-[#F1F1ED] bg-gradient-to-b from-[#FAFAF8] to-white px-4 py-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-[#ECECE7] bg-white px-2.5 py-1.5">
+                    <Bot className="h-3.5 w-3.5 shrink-0 text-[#0C0F14]" />
+                    <span className="truncate font-mono text-[10px] font-bold text-[#0C0F14]">
+                      Your Agent
+                    </span>
+                  </div>
+
+                  {/* Center: Incoming Beam -> Single Gatekeeper -> Outgoing Beam (stops at Gatekeeper on BLOCK!) */}
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative h-1.5 w-6 overflow-hidden rounded-full bg-[#ECECE7] sm:w-9">
+                      <div
+                        className={`animate-beam h-full w-1/2 rounded-full ${
+                          effectiveState === 'SCANNING'
+                            ? 'bg-[#0C0F14]'
+                            : effectiveState === 'ALLOW'
+                              ? 'bg-emerald-500'
+                              : effectiveState === 'HITL'
+                                ? 'bg-amber-500'
+                                : 'bg-rose-500'
+                        }`}
+                      />
+                    </div>
+
+                    {/* Desktop 56px Gatekeeper in beam; on mobile (<640px) the 40px Gatekeeper sits left of the verdict badge below */}
+                    <div
+                      className={`hidden rounded-2xl p-0.5 transition-shadow sm:inline-flex ${
+                        !scanning && effectiveState === 'BLOCK' ? 'animate-block-pulse' : ''
+                      }`}
+                    >
+                      <Gatekeeper
+                        mood={gatekeeperMood}
+                        size={56}
+                        decorative
+                        scanning={scanning}
+                        slamKey={!scanning && gatekeeperMood === 'blocked' ? run?.runSeq : undefined}
+                        wobbleKey={!scanning && gatekeeperMood === 'alarmed' ? run?.runSeq : undefined}
+                        showDustPuffs={!scanning && gatekeeperMood === 'blocked'}
+                        showAlertBang={!scanning && gatekeeperMood === 'alarmed'}
+                      />
+                    </div>
+                    <span
+                      className={`inline-flex h-5 w-5 items-center justify-center rounded-full border sm:hidden ${
+                        effectiveState === 'SCANNING'
+                          ? 'border-[#D1D5DB] bg-white text-[#0C0F14]'
+                          : effectiveState === 'ALLOW'
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                            : effectiveState === 'HITL'
+                              ? 'border-amber-300 bg-amber-50 text-amber-700'
+                              : 'border-rose-300 bg-rose-50 text-rose-700'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      {effectiveState === 'ALLOW' ? (
+                        <CheckCircle2 className="h-3 w-3" />
+                      ) : effectiveState === 'HITL' ? (
+                        <ShieldAlert className="h-3 w-3" />
+                      ) : effectiveState === 'BLOCK' ? (
+                        <XCircle className="h-3 w-3" />
+                      ) : (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      )}
+                    </span>
+
+                    <div className="relative h-1.5 w-6 overflow-hidden rounded-full bg-[#ECECE7] sm:w-9">
+                      {effectiveState === 'ALLOW' && (
+                        <div className="animate-beam h-full w-1/2 rounded-full bg-emerald-500" />
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className={`flex min-w-0 items-center justify-end gap-1.5 rounded-xl border px-2.5 py-1.5 transition-all ${
+                      effectiveState === 'BLOCK'
+                        ? 'border-rose-200 bg-rose-50/40 opacity-50'
+                        : effectiveState === 'ALLOW'
+                          ? 'border-emerald-200 bg-emerald-50/40'
+                          : 'border-[#ECECE7] bg-white'
+                    }`}
+                  >
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-[#5A6270]" />
+                    <span className="truncate font-mono text-[10px] font-bold text-[#0C0F14]">
+                      {selectedSite.shortName}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               {scanning && activeCheckRows.length > 0 ? (
                 /* Staged ~1.2s Live Scan Sequence */
-                <div className="flex flex-1 flex-col justify-center gap-4 p-5">
+                <div className="flex flex-1 flex-col justify-center gap-3.5 p-4 sm:p-5">
                   <div className="flex items-center gap-3.5">
                     <TrustRing score={0} verdict="ALLOW" scanning animKey={runSeqRef.current} />
-                    <div>
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F1F1ED] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#0C0F14]">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        Verifying…
-                      </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex shrink-0 sm:hidden">
+                          <Gatekeeper mood="approval" size={40} decorative scanning />
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F1F1ED] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide text-[#0C0F14]">
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          Verifying…
+                        </span>
+                      </div>
                       <h4 className="mt-1 text-sm font-bold text-[#0C0F14]">
                         {selectedSite.shortName}
                       </h4>
@@ -965,7 +1023,7 @@ export function LiveShieldStage({
               ) : run ? (
                 <div className="flex min-w-0 flex-1 flex-col justify-between p-4 sm:p-5">
                   <div className="min-w-0 space-y-3.5">
-                    {/* Animated Trust Ring + Spring Verdict Badge */}
+                    {/* Trust Ring + Spring Verdict Badge */}
                     <div className="flex min-w-0 items-center gap-3.5">
                       <TrustRing
                         score={run.decision.inspection.hygieneScore}
@@ -979,27 +1037,40 @@ export function LiveShieldStage({
                         animKey={run.runSeq}
                       />
                       <div className="min-w-0 flex-1">
-                        <motion.span
-                          key={`verdict-${run.runSeq}-${effectiveState}`}
-                          variants={verdictSpringVariants}
-                          initial="hidden"
-                          animate="visible"
-                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide sm:text-[11px] ${
-                            effectiveState === 'ALLOW'
-                              ? 'bg-emerald-100 text-emerald-800'
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex shrink-0 sm:hidden">
+                            <Gatekeeper
+                              mood={gatekeeperMood}
+                              size={40}
+                              decorative
+                              slamKey={!scanning && gatekeeperMood === 'blocked' ? run.runSeq : undefined}
+                              wobbleKey={!scanning && gatekeeperMood === 'alarmed' ? run.runSeq : undefined}
+                              showDustPuffs={!scanning && gatekeeperMood === 'blocked'}
+                              showAlertBang={!scanning && gatekeeperMood === 'alarmed'}
+                            />
+                          </span>
+                          <motion.span
+                            key={`verdict-${run.runSeq}-${effectiveState}`}
+                            variants={verdictSpringVariants}
+                            initial="hidden"
+                            animate="visible"
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide sm:text-[11px] ${
+                              effectiveState === 'ALLOW'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : effectiveState === 'HITL'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-rose-100 text-rose-800'
+                            }`}
+                          >
+                            {effectiveState === 'ALLOW'
+                              ? run.humanOutcome === 'APPROVED_BY_HUMAN'
+                                ? 'Approved by You'
+                                : 'Verified & Allowed'
                               : effectiveState === 'HITL'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-rose-100 text-rose-800'
-                          }`}
-                        >
-                          {effectiveState === 'ALLOW'
-                            ? run.humanOutcome === 'APPROVED_BY_HUMAN'
-                              ? 'Approved by You'
-                              : 'Verified & Allowed'
-                            : effectiveState === 'HITL'
-                              ? 'Approval Required'
-                              : 'Blocked'}
-                        </motion.span>
+                                ? 'Approval Required'
+                                : 'Blocked'}
+                          </motion.span>
+                        </div>
                         <h4 className="mt-1 truncate text-sm font-bold text-[#0C0F14] sm:text-base">
                           {run.decision.agentName}
                         </h4>
@@ -1067,7 +1138,7 @@ export function LiveShieldStage({
                       />
                     </div>
 
-                    {/* Rug-Pull Key Fingerprint Diff (slides open when KEY CHANGED) */}
+                    {/* Rug-Pull Key Fingerprint Diff */}
                     <AnimatePresence>
                       {keyChangedDiff && (
                         <motion.div
@@ -1146,7 +1217,6 @@ export function LiveShieldStage({
                       )}
                     </AnimatePresence>
 
-                    {/* Threat / Scope Pills (Wrap cleanly, never truncate mid-word) */}
                     {!run.pendingHitl && run.decision.violations.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {run.decision.violations.slice(0, 4).map((v, i) => {
@@ -1173,7 +1243,7 @@ export function LiveShieldStage({
                     )}
                   </div>
 
-                  {/* Progressive Disclosure: Cryptographic Proof Drawer */}
+                  {/* Cryptographic Proof Drawer (NO mascot inside!) */}
                   <div className="mt-4 border-t border-[#EFEFEB] pt-3">
                     <button
                       type="button"

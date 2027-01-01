@@ -8,12 +8,12 @@ import {
   FlaskConical,
   ChevronDown,
   ChevronUp,
-  ReceiptText,
   Play,
 } from 'lucide-react';
 import { verifyAuditReceipt, type AuditReceipt } from '@agentgate/runtime';
 import { TRANSITION_ENTER, TRANSITION_STATE } from '../lib/motion';
 import { useToast } from './Toast';
+import { Gatekeeper } from './Gatekeeper';
 
 interface AuditReceiptLedgerProps {
   receipts: AuditReceipt[];
@@ -108,20 +108,17 @@ export function AuditReceiptLedger({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={TRANSITION_ENTER}
-          className="porcelain-card rounded-3xl p-10 text-center"
+          className="porcelain-card rounded-3xl p-8 text-center sm:p-10"
         >
-          <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border border-[#E6E6E1] bg-[#FAFAF8]">
-            <ReceiptText className="h-7 w-7 text-[#0C0F14]" />
-            <span className="absolute -bottom-1.5 -right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 text-white shadow">
-              <ShieldCheck className="h-3.5 w-3.5" />
-            </span>
+          <div className="mx-auto flex justify-center">
+            <Gatekeeper mood="calm" size={120} decorative />
           </div>
-          <h3 className="mt-4 text-base font-bold text-[#0C0F14]">
-            No signed audit receipts yet
+          <h3 className="mt-3 text-base font-bold text-[#0C0F14]">
+            No receipts yet. Run a demo and I&apos;ll log it here.
           </h3>
           <p className="mx-auto mt-1 max-w-sm text-xs text-[#5A6270]">
-            Run any delegation check in Live Shield to generate a tamper-evident ECDSA P-256
-            receipt stored locally in your browser.
+            Every delegation check creates a tamper-evident ECDSA P-256 receipt stored locally in
+            your browser.
           </p>
           <button
             type="button"

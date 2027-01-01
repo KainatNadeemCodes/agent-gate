@@ -313,11 +313,31 @@
 }
 
 #agent-app .ns-msg.bot {
+  position: relative;
+  margin-left: 38px;
+  max-width: min(85%, calc(100% - 42px));
   background: #ffffff;
   color: #0c0f14;
   border: 1px solid #e6e6e1;
   border-bottom-left-radius: 6px;
   box-shadow: 0 1px 3px rgba(12, 15, 20, 0.03);
+}
+
+#agent-app .ns-msg.bot::before {
+  content: '';
+  position: absolute;
+  left: -38px;
+  top: 4px;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  background-image: url('/mascot/gatekeeper-calm.png');
+  background-size: 24px 24px;
+  background-position: center;
+  background-repeat: no-repeat;
+  border: 1px solid #e5e5e0;
+  box-shadow: 0 1px 3px rgba(12, 15, 20, 0.06);
 }
 
 #agent-app .ns-msg.user {
@@ -722,6 +742,9 @@
     max-width: 92%;
     font-size: 15px;
     line-height: 1.5;
+  }
+  #agent-app .ns-msg.bot {
+    max-width: calc(100% - 42px);
   }
   #agent-app .ns-inputbar {
     flex-wrap: wrap;

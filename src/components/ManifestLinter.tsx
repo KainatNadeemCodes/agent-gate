@@ -25,6 +25,7 @@ import {
   type NetworkGraph,
 } from '@agentgate/runtime';
 import { TrustRing } from './TrustRing';
+import { Gatekeeper } from './Gatekeeper';
 import { TRANSITION_ENTER, fadeUpVariants, staggerContainerVariants } from '../lib/motion';
 import { useToast } from './Toast';
 
@@ -306,8 +307,19 @@ export function ManifestLinter() {
         </div>
 
         {fetchError && (
-          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900">
-            <strong>Fetch / CORS Notice:</strong> {fetchError}
+          <div className="mt-4 flex flex-col items-center gap-3 rounded-2xl border border-rose-200 bg-rose-50/75 p-4 text-center sm:flex-row sm:text-left">
+            <Gatekeeper
+              mood="alarmed"
+              size={96}
+              decorative={false}
+              verdictLabel="Fetch or CORS Error"
+              wobbleKey={fetchError}
+              showAlertBang
+            />
+            <div className="min-w-0 text-xs text-rose-900">
+              <div className="text-sm font-bold text-rose-950">Could not read remote manifest</div>
+              <p className="mt-1 break-words leading-relaxed">{fetchError}</p>
+            </div>
           </div>
         )}
       </motion.div>

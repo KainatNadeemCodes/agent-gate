@@ -15,7 +15,8 @@ const runtimeSrc = path.join(ROOT, 'public', 'runtime.js');
 const runtimeDst = path.join(EXT_DIR, 'runtime.js');
 fs.copyFileSync(runtimeSrc, runtimeDst);
 
-// 2. Generate crisp obsidian + emerald shield PNG icons (16, 48, 128) with zero external deps
+// 2. Generate simplified Gatekeeper face PNGs (emerald arch + dark doorway + two crisp white eyes)
+// Recognizable even at 16px for browser extension icons and 32px favicon.
 function crc32(buf) {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) {
@@ -36,23 +37,36 @@ function pngChunk(type, data) {
   return Buffer.concat([len, typeBuf, data, crc]);
 }
 
-function generateShieldPng(size) {
+function generateGatekeeperIconPng(size) {
   const raw = Buffer.alloc((size * 4 + 1) * size);
   const cx = (size - 1) / 2;
-  const cy = (size - 1) / 2;
-  const corner = size * 0.24;
 
+  // Normalized geometry in [0, 1] space: arch + dark doorway + 2 bright white eyes
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
-    raw[rowStart] = 0; // filter none
+    raw[rowStart] = 0;
+    const ny = (y + 0.5) / size;
+
     for (let x = 0; x < size; x++) {
       const idx = rowStart + 1 + x * 4;
-      // Rounded square mask
-      const dx = Math.max(0, Math.abs(x - cx) - (size / 2 - corner));
-      const dy = Math.max(0, Math.abs(y - cy) - (size / 2 - corner));
-      const insideBg = dx * dx + dy * dy <= corner * corner;
+      const nx = (x + 0.5) / size;
+      const dx = nx - 0.5;
 
-      if (!insideBg) {
+      // Outer emerald arch (semicircle top centered at y=0.44, r=0.42 + legs down to y=0.90)
+      const archCy = 0.44;
+      const outerR = 0.42;
+      const innerR = 0.26;
+      const bottomY = 0.9;
+
+      const distTop = Math.hypot(dx, ny - archCy);
+      const inOuter =
+        (ny <= archCy && distTop <= outerR) ||
+        (ny > archCy && ny <= bottomY && Math.abs(dx) <= outerR);
+      const inInner =
+        (ny <= archCy && distTop <= innerR) ||
+        (ny > archCy && ny <= bottomY && Math.abs(dx) <= innerR);
+
+      if (!inOuter) {
         raw[idx] = 0;
         raw[idx + 1] = 0;
         raw[idx + 2] = 0;
@@ -60,35 +74,61 @@ function generateShieldPng(size) {
         continue;
       }
 
-      // Shield silhouette inside obsidian tile
-      const nx = (x - cx) / (size * 0.32);
-      const ny = (y - cy) / (size * 0.36);
-      const inShieldTop = ny >= -0.85 && ny <= 0.1 && Math.abs(nx) <= 0.85;
-      const inShieldBottom =
-        ny > 0.1 && ny <= 0.95 && Math.abs(nx) <= 0.85 * (1 - (ny - 0.1) / 0.95);
-      const inShield = inShieldTop || inShieldBottom;
+      if (inInner) {
+        // Two bright white eyes inside the dark doorway (tall pills at 16px, smiling arches at >=32px)
+        const eyeY = 0.56;
+        const leftEyeX = 0.395;
+        const rightEyeX = 0.605;
+        let isEye = false;
 
-      if (inShield) {
-        // Vivid emerald shield (#10B981)
-        raw[idx] = 16;
-        raw[idx + 1] = 185;
-        raw[idx + 2] = 129;
-        raw[idx + 3] = 255;
+        if (size <= 16) {
+          // Crisp high-contrast dot/oval eyes for 16px legibility
+          const dl = Math.hypot((nx - leftEyeX) / 0.065, (ny - eyeY) / 0.09);
+          const dr = Math.hypot((nx - rightEyeX) / 0.065, (ny - eyeY) / 0.09);
+          isEye = dl <= 1.0 || dr <= 1.0;
+        } else {
+          // Calm smiling eye arcs
+          const rEye = 0.062;
+          const thick = 0.026;
+          for (const ex of [leftEyeX, rightEyeX]) {
+            const dEye = Math.hypot(nx - ex, ny - (eyeY + 0.02));
+            if (ny <= eyeY + 0.025 && Math.abs(dEye - rEye) <= thick) {
+              isEye = true;
+            }
+          }
+        }
+
+        if (isEye) {
+          raw[idx] = 255;
+          raw[idx + 1] = 255;
+          raw[idx + 2] = 255;
+          raw[idx + 3] = 255;
+        } else {
+          // Deep obsidian doorway (#0C0F14)
+          raw[idx] = 12;
+          raw[idx + 1] = 15;
+          raw[idx + 2] = 20;
+          raw[idx + 3] = 255;
+        }
       } else {
-        // Obsidian tile (#0C0F14)
-        raw[idx] = 12;
-        raw[idx + 1] = 15;
-        raw[idx + 2] = 20;
+        // Subtle 3D highlight on top-left of emerald arch (#10B981 -> #34D399)
+        const shade = Math.max(0, Math.min(1, 0.5 - (nx - 0.5) * 0.4 - (ny - 0.3) * 0.4));
+        raw[idx] = Math.round(14 + shade * 18);
+        raw[idx + 1] = Math.round(168 + shade * 38);
+        raw[idx + 2] = Math.round(116 + shade * 24);
         raw[idx + 3] = 255;
       }
     }
   }
 
+  // Keep lint happy on unused cx
+  void cx;
+
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -103,10 +143,12 @@ function generateShieldPng(size) {
 }
 
 for (const sz of [16, 48, 128]) {
-  fs.writeFileSync(path.join(ICONS_DIR, `icon${sz}.png`), generateShieldPng(sz));
+  fs.writeFileSync(path.join(ICONS_DIR, `icon${sz}.png`), generateGatekeeperIconPng(sz));
 }
+// Also generate simplified 32px favicon PNG
+fs.writeFileSync(path.join(ROOT, 'public', 'favicon.png'), generateGatekeeperIconPng(32));
 
-// 3. Pure-Node standard ZIP archive builder (store/deflate) -> public/agentgate-extension.zip
+// 3. Pure-Node standard ZIP archive builder -> public/agentgate-extension.zip
 function collectFiles(dir, base = '') {
   const entries = [];
   for (const name of fs.readdirSync(dir)) {
@@ -135,7 +177,7 @@ function createZip(files) {
     localHeader.writeUInt32LE(0x04034b50, 0);
     localHeader.writeUInt16LE(20, 4);
     localHeader.writeUInt16LE(0, 6);
-    localHeader.writeUInt16LE(8, 8); // deflate
+    localHeader.writeUInt16LE(8, 8);
     localHeader.writeUInt16LE(0, 10);
     localHeader.writeUInt16LE(0, 12);
     localHeader.writeUInt32LE(crc, 14);
@@ -189,5 +231,5 @@ const zipOut = path.join(ROOT, 'public', 'agentgate-extension.zip');
 fs.writeFileSync(zipOut, zipBuf);
 
 console.log(
-  `Built Manifest V3 extension (${files.length} files) -> public/agentgate-extension.zip (${(zipBuf.length / 1024).toFixed(1)} KB)`
+  `Built Manifest V3 extension (${files.length} files, Gatekeeper icons + 32px favicon) -> public/agentgate-extension.zip (${(zipBuf.length / 1024).toFixed(1)} KB)`
 );
