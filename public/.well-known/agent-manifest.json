@@ -15,9 +15,9 @@
       ],
       "sample_queries": [
         "Audit https://montbaga.github.io/agent-customs/ and summarize any findings.",
+        "Ask Pinned or Agent Atlas to find a trustworthy agentic site for compliance or procurement.",
         "Evaluate whether delegating a read-only lookup to /agent-manifest.json is allowed.",
-        "Show my locally signed AgentGate audit receipts and whether their signatures verify.",
-        "Can you execute a payment or modify a remote website for me?"
+        "Show my locally signed AgentGate audit receipts and whether their signatures verify."
       ]
     }
   ],
@@ -26,11 +26,15 @@
     "mock": false,
     "byok_router": "https://api.otari.ai/api/v1"
   },
-  "allowed_peers": [],
+  "allowed_peers": [
+    "https://agent-atlas-phi.vercel.app",
+    "https://kaushik-srinivasan.github.io",
+    "https://montbaga.github.io"
+  ],
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Local agents and page-local read-only verification actions only."
+    "note": "Calls only local read-only verification actions and the partner sites in allowed_peers after explicit visitor consent."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",
@@ -89,22 +93,22 @@
       "allowed_providers": []
     },
     "risk_tier": "low",
-    "manifest_sha256": "afa288c426211f6ebbf0a998bbdd937e98750403fc8a53032768bf6170e27386",
+    "manifest_sha256": "eba22bd45c5902e48e82ddcdf38cd81697596c1db3fc0933bc8466a64315c126",
     "signature": {
       "algorithm": "ECDSA-P256-SHA256",
-      "key_id": "agk_196de6f748dd",
+      "key_id": "agk_e6c22277cc2b",
       "public_key_jwk": {
         "key_ops": [
           "verify"
         ],
         "ext": true,
         "kty": "EC",
-        "x": "RyqMbpZXndGBKYUTzBk0QF6_z_KSxL4EVwDSNsHj6FU",
-        "y": "uAj3MiBrr2avIVeqG3-yYRZtxtug8012ojhtFcb4FSQ",
+        "x": "WELaOp1V8PY37S6e6eMP1ohBgl0lCMVffEteeOzduGM",
+        "y": "VrSPyJcWy8Lf_4z_P5VU4bqnsa0HdNekZME5zD-vmms",
         "crv": "P-256"
       },
-      "sig_base64": "f5yWDTPl92MOaiKB8BEhftNFw6XcODPUZzyz1jl4jMLxTcu45VCOakzTqzbAXxhyvcOgtV4UQaxnsZ9wyagDPg==",
-      "signed_at": "2026-12-31T18:42:38.420Z"
+      "sig_base64": "VHxo6L4Kj8kf8itJL6udJv70wwKnxUVmetQBpCeqdKOOFXXvm2jWUQhXbcxIewLSUWUwCDmcEt90/btdtGR9Pw==",
+      "signed_at": "2027-01-01T07:24:38.840Z"
     }
   }
 }
