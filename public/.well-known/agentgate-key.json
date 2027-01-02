@@ -1,16 +1,16 @@
 {
   "schema_version": "agentgate-key/1.0",
   "algorithm": "ECDSA-P256-SHA256",
-  "key_id": "agk_edd90106f573",
+  "key_id": "agk_d29a1d55a600",
   "public_key_jwk": {
     "key_ops": [
       "verify"
     ],
     "ext": true,
     "kty": "EC",
-    "x": "WjJesJhvmimef57pSzq2NQW2OeBUuTX7OvnZF4n7DHY",
-    "y": "y6onMPX7D29kuGcPMIJKY00SfdQjAFYxFe5VmBZpbXg",
+    "x": "mGwtN-lUMMstwKR-iagZJhhsWTPz9Llr_EYYhhVWHCQ",
+    "y": "If6DVmmt-Cz7ICGdZ7AXOjIDNtkwRBgRlurz3o6tK9w",
     "crv": "P-256"
   },
-  "published_at": "2027-01-01T18:29:31.546Z"
+  "published_at": "2027-01-02T07:18:50.764Z"
 }
